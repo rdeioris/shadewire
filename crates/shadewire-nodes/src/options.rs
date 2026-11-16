@@ -18,6 +18,10 @@ pub struct IrOptions {
     /// closure tree (an MDL material, a pbrlib `surface`, a named model the host does not accept) comes out as an
     /// `open_pbr_surface` whose fields are computed from the tree's lobes and weights (see `surface::distill`).
     pub distill: bool,
+    /// For a host without bit ops on integers (Blender's shader nodes): integer hashes (chains through `^`, `|`, a
+    /// run-time mask or shift) are drawn from cell noise, and noise built on them that a host noise stands in for
+    /// (vMaterials' `flake_noise`) is that noise. Random as the original, not its numbers.
+    pub hashes_as_noise: bool,
 }
 
 impl Default for IrOptions {
@@ -35,6 +39,7 @@ impl IrOptions {
             values_as_uniforms: true,
             max_nodes: None,
             distill: false,
+            hashes_as_noise: false,
         }
     }
 }

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Blender: MDL flakes and hashes.** Car paints and other flake materials imported from MDL had no flakes: their
+  integer hashes run through `^`, which Blender's shader nodes lack, and read as zero. `IrOptions::hashes_as_noise`
+  (`shadewire.mdl.to_ir(hashes_as_noise=True)`, `shadewire ir --hashes-as-noise`), which the add-on sets for MDL,
+  reads vMaterials' `flake_noise` as Worley noise (the nearest jittered cell's distance and random numbers, one
+  Voronoi texture each in Blender, where the original's 27 hashed cells built a tree Blender took over half an hour
+  on) and draws every other integer hash from cell noise (`shadewire::optimize::hashes`): random as the original,
+  not its numbers, and the same for a cell wherever it is hashed. The vMaterials flake materials build in seconds
+  with their flakes. The builder reads a Worley noise's cell style as Voronoi's color, and moves the coordinate so
+  Voronoi's corner-based randomness jitters points about the cell centre as MaterialX's does.
 - **MDL: an invalid texture is 0 texels.** `tex::width`, `tex::height` and `tex::depth` of an invalid texture
   (`texture_2d()`, an empty file) are 0, as the MDL spec has them; they were 1024. `base.mdl`'s lookups test the size,
   so an empty normal map (`base::tangent_space_normal_texture(texture_2d())`, as Kit's glass templates pass one) bent

@@ -148,6 +148,11 @@ pub struct IrArgs {
     /// Print the IR as elaborated, before the optimizer
     #[arg(long)]
     pub no_optimize: bool,
+    /// For a host without bit ops: draw an MDL material's integer hashes (chains through bitwise xor, or, run-time
+    /// masks and shifts) from cell noise and read vMaterials' flake noise as Worley noise; random as the original,
+    /// not its numbers
+    #[arg(long)]
+    pub hashes_as_noise: bool,
     /// Bake authored values in as constants instead of uniforms
     #[arg(long)]
     pub constants: bool,

@@ -2,6 +2,7 @@ pub mod closure;
 pub mod const_fold;
 pub mod cse;
 pub mod dead_nodes;
+pub mod hashes;
 pub mod identities;
 pub mod rebuild;
 

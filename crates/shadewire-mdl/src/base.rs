@@ -29,6 +29,9 @@ impl<'p, 'a> Eval<'p, 'a> {
         if let Some(v) = self.shadewire_library(func, args, ret)? {
             return Ok(Some(v));
         }
+        if let Some(v) = self.flake_noise(func, args, ret, line)? {
+            return Ok(Some(v));
+        }
         if self.program.modules[f.module].name != "::base" {
             return Ok(None);
         }
@@ -137,6 +140,68 @@ impl<'p, 'a> Eval<'p, 'a> {
         };
         let n = self.emit(op, &op_args, ir, &func.name)?;
         Ok(Some(Val::new(ret, V::Num(n))))
+    }
+
+    /// vMaterials' `flake_noise(pos, jitter_scale, flake_diameter, flake_probability)` (car paints, flake plastics
+    /// and fabrics), for a host without bit ops (`IrOptions::hashes_as_noise`): its 27 cells of hashed, randomly
+    /// rotated cubes as Worley noise, the nearest jittered cell's flake. The flake is the sphere of the cube's volume;
+    /// its probability rises so as much of the surface is covered as by the overlapping cubes; its priority and seed
+    /// are the cell's random numbers. A host builds it from one Voronoi texture instead of thousands of nodes.
+    fn flake_noise(
+        &mut self,
+        func: &Function,
+        args: &[(String, Val)],
+        ret: Option<&Ty>,
+        line: u32,
+    ) -> Result<Option<Val>, Error> {
+        if !self.e.options.hashes_as_noise || func.name != "flake_noise" || args.len() != 4 {
+            return Ok(None);
+        }
+        let Some(Ty::Struct(id)) = ret else { return Ok(None) };
+        if self.field_index(*id, "priority").is_none() || self.field_index(*id, "rnd_seed").is_none() {
+            return Ok(None);
+        }
+        let float = Ty::FLOAT;
+        if args[0].1.ty != vec3() || args[1..].iter().any(|(_, v)| v.ty != float) {
+            return Ok(None);
+        }
+        let nums: Option<Vec<Num>> = args.iter().map(|(_, v)| v.num().cloned()).collect();
+        let Some(nums) = nums else { return Ok(None) };
+        let [pos, jitter, diameter, probability] = <[Num; 4]>::try_from(nums).expect("four arguments");
+        self.warn("vMaterials flake noise read as Worley noise (similar flakes, not the same ones)");
+        let o = "flake_noise";
+        let f = Type::Float;
+        // The largest flake its neighbours' cells hold: `(1.5 - 0.5 jitter) / sqrt(3)`, as the original clamps.
+        let half_jitter = self.emit(Op::Multiply, &[jitter.clone(), kf(0.5)], f, o)?;
+        let room = self.emit(Op::Subtract, &[kf(1.5), half_jitter], f, o)?;
+        let largest = self.emit(Op::Multiply, &[room, kf(1.0 / 3f32.sqrt())], f, o)?;
+        let half = self.emit(Op::Min, &[diameter, largest], f, o)?;
+        // A cube of half-size `half`, randomly turned: the sphere of its volume, (6 / pi)^(1/3) of `half`.
+        let radius = self.emit(Op::Multiply, &[half.clone(), kf((6.0 / std::f32::consts::PI).cbrt())], f, o)?;
+        // Cubes overlap, `8 half^3` of them over a point when every cell has one, so a point is in one with
+        // `1 - exp(-8 half^3 p)`: the nearest cell's flake shows with that.
+        let squared = self.emit(Op::Multiply, &[half.clone(), half.clone()], f, o)?;
+        let cubed = self.emit(Op::Multiply, &[squared, half], f, o)?;
+        let volume = self.emit(Op::Multiply, &[cubed, kf(-8.0)], f, o)?;
+        let exponent = self.emit(Op::Multiply, &[volume, probability], f, o)?;
+        let missed = self.emit(Op::Exp, &[exponent], f, o)?;
+        let shown = self.emit(Op::Subtract, &[kf(1.0), missed], f, o)?;
+        let distance =
+            self.emit(Op::WorleyNoise3d, &[pos.clone(), jitter.clone(), Num::Known(Value::Integer(0))], f, o)?;
+        let cell = self.emit(Op::WorleyNoise3d, &[pos, jitter, Num::Known(Value::Integer(1))], Type::Vector3, o)?;
+        let bad = |e: &Self, m: String| e.bad(Default::default(), format!("{o}: {m}"));
+        let [chance, rank, seed] = [0, 1, 2].map(|i| self.extract(&cell, i, o).map_err(|m| bad(self, m)));
+        let (chance, rank, seed) = (chance?, rank?, seed?);
+        let inside = self.emit(Op::IfGreater, &[radius, distance, rank, kf(0.0)], f, o)?;
+        let priority = self.emit(Op::IfGreater, &[shown, chance, inside, kf(0.0)], f, o)?;
+        // The seed over the signed 32 bits, 0 where no flake is (as the original leaves it).
+        let centred = self.emit(Op::Subtract, &[seed, kf(0.5)], f, o)?;
+        let spread = self.emit(Op::Multiply, &[centred, kf(4_294_967_040.0)], f, o)?;
+        let as_int = self.emit(Op::Convert, &[spread], Type::Integer, o)?;
+        let zero = Num::Known(Value::Integer(0));
+        let rnd_seed = self.emit(Op::IfGreater, &[priority.clone(), kf(0.0), as_int, zero], Type::Integer, o)?;
+        let int = Ty::Scalar(Scalar::Int);
+        self.noise_struct(ret, &[("priority", float, priority), ("rnd_seed", int, rnd_seed)], line)
     }
 
     fn warn_noise(&mut self, kind: &str) {

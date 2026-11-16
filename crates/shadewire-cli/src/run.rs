@@ -151,7 +151,8 @@ fn compile_options(args: &CompileArgs) -> CompileOptions {
 }
 
 fn ir_command(args: &IrArgs) -> Result<(), Error> {
-    let lower = ir_options(&args.models, args.lobes, None, args.constants, args.distill);
+    let mut lower = ir_options(&args.models, args.lobes, None, args.constants, args.distill);
+    lower.hashes_as_noise = args.hashes_as_noise;
     let ir =
         read_ir(&args.file, args.format, &args.mdl_paths, args.mdl_args.as_deref(), args.material.as_deref(), &lower)?;
     let dag = if args.no_optimize { ir.dag } else { optimize(&ir.dag) };

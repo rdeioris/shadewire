@@ -166,8 +166,14 @@ MaterialX Lobes mode, and lobes in either mode:
 - Integers: on Blender 5.3 and later, whose shader trees take the Integer Math node, every integer op builds on
   it, 32-bit two's complement with wrapping multiplies, as the IR computes; `x & (2^k - 1)` is an integer floored
   modulo and shifts by a constant are multiplies and floor divisions, exact over the 32 bits. Earlier Blenders
-  build the same in float math, exact while values fit a float's 24 bits. A run-time mask, `|` and `^` (the hashes
-  of vMaterials' per-tile variation) read as zero, with a warning, on every version.
+  build the same in float math, exact while values fit a float's 24 bits.
+- MDL's integer hashes: shader nodes have no `|`, `^`, run-time masks or run-time shifts, so an MDL import draws
+  every hash built on them (vMaterials' per-tile variation, a flake's seed) from cell noise, a White Noise texture
+  fed the hash's inputs: the same cell gets the same random number wherever it is hashed, but not the number the
+  hash computes. vMaterials' `flake_noise` (car paints, flake plastics and fabrics) builds as two Voronoi textures,
+  the nearest jittered cell's distance and color, instead of the 27 cells of rotated cubes it hashes: flakes of the
+  same size, density and coverage, not the same flakes. A Worley noise's cell style (`worleynoise3d` with style 1)
+  is Voronoi's color.
 - Blender 5.3's Principled BSDF transmission dispersion (Scale, Abbe Number) is OpenPBR's, both ways; a
   standard_surface `transmission_dispersion` (an Abbe number, 0 for none) imports as a scale of 1 and that number.
   An earlier Blender leaves dispersion out.
