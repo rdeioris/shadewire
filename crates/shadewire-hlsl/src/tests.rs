@@ -40,3 +40,105 @@ fn resources_and_padding() {
     assert!(text.contains(".Sample(shadewire_s0, float2(n0.x, 1.0 - n0.y)).xyz"), "{text}");
     assert_eq!(hlsl_type(Type::Color3), "float3");
 }
+
+/// What Sandtable compiles with, the derivatives set by the caller.
+fn sandtable_options(implicit_derivatives: bool, host_derivatives: bool) -> CompileOptions {
+    CompileOptions {
+        group: 0,
+        first_binding: 32,
+        reserve_uniform_binding: false,
+        flip_v: true,
+        optimize: true,
+        implicit_derivatives,
+        host_derivatives,
+    }
+}
+
+fn compile_fixture(dag: &shadewire::Dag, options: &CompileOptions) -> Compiled {
+    let info = SourceInfo { source: "t".into(), mtlx_version: "1.39".into() };
+    compile(dag, &info, options).unwrap()
+}
+
+/// Whether dxc ran: with `SHADEWIRE_REQUIRE_TOOLS` set a missing dxc panics, and the count is printed.
+fn assert_validated(tag: &str, ran: Result<bool, String>) {
+    match ran.unwrap_or_else(|e| panic!("{tag}:\n{e}")) {
+        true => eprintln!("dxc validated: {tag}"),
+        false => eprintln!("dxc not found: {tag} not compiled"),
+    }
+}
+
+#[test]
+fn with_host_derivatives_every_fixture_validates() {
+    // The host derivatives replace the implicit ones whatever `implicit_derivatives` says: no `ddx`, `ddy` or
+    // implicit-gradient `Sample` is left, so the code also runs in a compute shader.
+    for (name, dag) in fixtures::all() {
+        for implicit_derivatives in [true, false] {
+            let c = compile_fixture(&dag, &sandtable_options(implicit_derivatives, true));
+            let tag = format!("{name}_host_{implicit_derivatives}");
+            assert!(
+                !c.code.contains("ddx(") && !c.code.contains("ddy(") && !c.code.contains(".Sample("),
+                "{tag}: {}",
+                c.code
+            );
+            assert!(c.code.contains("register(b32, space0)") || !c.code.contains("ConstantBuffer"), "{tag}");
+            assert_validated(&tag, crate::validate::check_with_compute(&tag, &c.code, &c.reflection));
+        }
+    }
+}
+
+#[test]
+fn without_implicit_derivatives_every_fixture_validates_as_compute() {
+    for (name, dag) in fixtures::all() {
+        let c = compile_fixture(&dag, &sandtable_options(false, false));
+        let tag = format!("{name}_noimplicit");
+        assert!(
+            !c.code.contains("ddx(") && !c.code.contains("ddy(") && !c.code.contains(".Sample("),
+            "{tag}: {}",
+            c.code
+        );
+        assert_validated(&tag, crate::validate::check_with_compute(&tag, &c.code, &c.reflection));
+    }
+}
+
+#[test]
+fn implicit_derivatives_are_what_the_other_variants_leave_out() {
+    // dxc accepts `ddx` and `Sample` in cs_6_6 (derivatives there come from the thread group's quads), so the
+    // compute check cannot show their absence: the text assertions of the other tests do, and this one that the
+    // sampling fixture does use them when asked, so those assertions have something to catch.
+    let c = compile_fixture(&fixtures::gradient_sample(), &sandtable_options(true, false));
+    assert!(c.code.contains(".Sample(") || c.code.contains("ddx("), "{}", c.code);
+    assert_validated("gradient_sample_implicit", crate::validate::check("gradient_sample_implicit", &c.code, &c.reflection));
+}
+
+#[test]
+fn host_derivatives_carry_a_scaled_uv_to_its_sample() {
+    use shadewire::*;
+    use shadewire::shader::fixtures::add;
+    // uv × 4 sampled: the gradients are the uv's derivatives times 4, the V flipped.
+    let mut dag = Dag::new("open_pbr_surface");
+    let t = dag.add_texture(TextureDesc {
+        file: "a.png".into(),
+        colorspace: None,
+        address_u: AddressMode::Periodic,
+        address_v: AddressMode::Periodic,
+        filter: FilterMode::Linear,
+    });
+    let uv = add(&mut dag, NodeKind::Context(ContextRead::TexCoord { index: 0, ty: Type::Vector2 }), Type::Vector2);
+    let four = add(&mut dag, NodeKind::Const(Value::Float(4.0)), Type::Float);
+    let scaled = add(&mut dag, NodeKind::Op { op: Op::Multiply, args: vec![uv, four] }, Type::Vector2);
+    let c = add(
+        &mut dag,
+        NodeKind::Sample { texture: t, uv: scaled, default: Value::Color3([0.0; 3]), grad: None },
+        Type::Color3,
+    );
+    dag.surface.fields.push(SurfaceField { name: "base_color".into(), ty: Type::Color3, node: c });
+    let c = compile_fixture(&dag, &sandtable_options(true, true));
+    assert_eq!(c.reflection.context.derivatives, vec![ContextEntry { name: "texcoord_0".into(), ty: Type::Vector2 }]);
+    let text = &c.code;
+    assert!(text.contains("float2 n0 = shadewire_host_texcoord_0();"), "{text}");
+    assert!(text.contains("n0_dx = shadewire_host_texcoord_0_dx();"), "{text}");
+    assert!(text.contains("n0_dy = shadewire_host_texcoord_0_dy();"), "{text}");
+    assert!(text.contains(".SampleGrad(shadewire_s0, float2(n2.x, 1.0 - n2.y), float2(n2_dx.x, -n2_dx.y), float2(n2_dy.x, -n2_dy.y))"), "{text}");
+    assert!(text.contains("register(t32, space0)") && text.contains("register(s33, space0)"), "{text}");
+    assert_validated("scaled_uv_host", crate::validate::check_with_compute("scaled_uv_host", text, &c.reflection));
+}

@@ -8,6 +8,15 @@ use crate::Hlsl;
 
 /// `code` completed with stub host functions and a pixel shader `main`.
 pub fn whole_shader(code: &str, reflection: &Reflection) -> String {
+    shader_with_entry(code, reflection, "float4 main() : SV_Target", "return float4(0.0, 0.0, 0.0, 0.0);")
+}
+
+/// `code` completed with stub host functions and a compute shader `main`.
+pub fn whole_compute_shader(code: &str, reflection: &Reflection) -> String {
+    shader_with_entry(code, reflection, "[numthreads(1, 1, 1)]\nvoid main()", "return;")
+}
+
+fn shader_with_entry(code: &str, reflection: &Reflection, signature: &str, ret: &str) -> String {
     let model = model_struct_name(&reflection.model);
     let mut calls = format!("    {model} s = shadewire_eval_surface();\n");
     if code.contains("shadewire_eval_bsdf(") {
@@ -18,7 +27,7 @@ pub fn whole_shader(code: &str, reflection: &Reflection) -> String {
         );
     }
     format!(
-        "{code}{}\nfloat4 main() : SV_Target {{\n{calls}    return float4(0.0, 0.0, 0.0, 0.0);\n}}\n",
+        "{code}{}\n{signature} {{\n{calls}    {ret}\n}}\n",
         host_stub_text(&Hlsl, reflection)
     )
 }
@@ -40,4 +49,15 @@ pub fn check(name: &str, code: &str, reflection: &Reflection) -> Result<bool, St
         dxc(&format!("{name}_ps{hv}"), &whole, &["-T", "ps_6_0", "-E", "main", "-HV", hv])?;
     }
     Ok(true)
+}
+
+/// [`check`], and in a compute shader (`cs_6_6`) too: for code without implicit derivatives (that is without
+/// `implicit_derivatives`, or with host derivatives), which has no `ddx`, `ddy` or implicit-gradient `Sample` to
+/// need a pixel shader. dxc itself accepts those in `cs_6_6`, so the callers assert their absence in the text.
+/// `Ok(false)` when dxc is not installed.
+pub fn check_with_compute(name: &str, code: &str, reflection: &Reflection) -> Result<bool, String> {
+    if !check(name, code, reflection)? {
+        return Ok(false);
+    }
+    dxc(&format!("{name}_cs"), &whole_compute_shader(code, reflection), &["-T", "cs_6_6", "-E", "main", "-HV", "2021"])
 }
