@@ -287,6 +287,7 @@ pub(crate) unsafe fn read_compile(ptr: *const shadewire_compile_options) -> Resu
             optimize: flag(&raw const (*raw).optimize),
             implicit_derivatives: flag(&raw const (*raw).implicit_derivatives),
             host_derivatives: false,
+            explicit_bindings: true,
         })
     }
 }

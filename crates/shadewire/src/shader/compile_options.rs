@@ -23,6 +23,12 @@ pub struct CompileOptions {
     /// derivatives. Overrides `implicit_derivatives`. For hosts whose pixels need not share a triangle with their
     /// 2 × 2 quad, as a visibility buffer's full-screen shading.
     pub host_derivatives: bool,
+    /// Print the HLSL back end's resources with `register(...)` and space annotations (`group` and the binding
+    /// numbers). Off, they are printed bare (`Texture2D<float4> shadewire_t0;`) and the compiler assigns slots in
+    /// declaration order, per resource class, so none is skipped: for hosts that bind by reflected name and
+    /// need contiguous slots. The reflected binding numbers are unchanged, but then only name the resources; the
+    /// other back ends ignore this.
+    pub explicit_bindings: bool,
 }
 
 impl Default for CompileOptions {
@@ -35,6 +41,7 @@ impl Default for CompileOptions {
             optimize: true,
             implicit_derivatives: true,
             host_derivatives: false,
+            explicit_bindings: true,
         }
     }
 }

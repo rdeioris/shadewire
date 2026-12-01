@@ -28,7 +28,7 @@ fn shader_with_entry(code: &str, reflection: &Reflection, signature: &str, ret: 
     }
     format!(
         "{code}{}\n{signature} {{\n{calls}    {ret}\n}}\n",
-        host_stub_text(&Hlsl, reflection)
+        host_stub_text(&Hlsl::default(), reflection)
     )
 }
 

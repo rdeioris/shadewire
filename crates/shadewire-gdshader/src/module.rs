@@ -27,6 +27,7 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &GdshaderOptions) -> Res
         optimize: options.optimize,
         implicit_derivatives: true,
         host_derivatives: false,
+        explicit_bindings: true,
     };
     let (mut module, mut reflection, dag) = lower(dag, source, &shared)?;
     limits::check_textures(reflection.textures.len(), options.max_textures)?;

@@ -439,6 +439,7 @@ fn options(
         optimize,
         implicit_derivatives,
         host_derivatives: false,
+        explicit_bindings: true,
     }
 }
 

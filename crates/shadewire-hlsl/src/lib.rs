@@ -16,8 +16,17 @@ use shadewire::{Dag, Error, SourceInfo, Type};
 
 pub use shadewire::shader::{CompileOptions, Compiled};
 
-/// The HLSL syntax.
-pub struct Hlsl;
+/// The HLSL syntax. `explicit_bindings` prints each resource's `register(...)`; off, the compiler numbers them
+/// (see `CompileOptions::explicit_bindings`).
+pub struct Hlsl {
+    pub explicit_bindings: bool,
+}
+
+impl Default for Hlsl {
+    fn default() -> Hlsl {
+        Hlsl { explicit_bindings: true }
+    }
+}
 
 fn is_matrix(e: &Expr) -> bool {
     matches!(e.ty, Ty::Matrix(..))
@@ -135,6 +144,9 @@ impl Syntax for Hlsl {
             ResourceKind::Texture2d => ('t', "Texture2D<float4>".into()),
             ResourceKind::Sampler => ('s', "SamplerState".into()),
         };
+        if !self.explicit_bindings {
+            return format!("{ty} {};", r.name);
+        }
         format!("{ty} {} : register({class}{}, space{});", r.name, r.binding, r.group)
     }
 
@@ -145,17 +157,22 @@ impl Syntax for Hlsl {
 
 /// Prints a module as HLSL.
 pub fn print(module: &Module) -> String {
-    Printer::new(&Hlsl).module(module)
+    Printer::new(&Hlsl::default()).module(module)
+}
+
+/// [`print`] with the resources' registers left to the compiler when `explicit_bindings` is false.
+pub fn print_with(module: &Module, explicit_bindings: bool) -> String {
+    Printer::new(&Hlsl { explicit_bindings }).module(module)
 }
 
 /// Optimize (when asked), reflect, print as an HLSL library.
 pub fn compile(dag: &Dag, source: &SourceInfo, options: &CompileOptions) -> Result<Compiled, Error> {
-    compile_with(dag, source, options, |module, _| print(module))
+    compile_with(dag, source, options, |module, _| print_with(module, options.explicit_bindings))
 }
 
 /// The HLSL type of an IR value type, for host code: `bool`, `int`, `float` or a `floatN`.
 pub fn hlsl_type(ty: Type) -> String {
-    Hlsl.ty(&Ty::of(ty))
+    Hlsl::default().ty(&Ty::of(ty))
 }
 
 #[cfg(test)]

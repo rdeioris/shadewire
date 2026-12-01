@@ -45,12 +45,13 @@ fn resources_and_padding() {
 fn sandtable_options(implicit_derivatives: bool, host_derivatives: bool) -> CompileOptions {
     CompileOptions {
         group: 0,
-        first_binding: 32,
+        first_binding: 0,
         reserve_uniform_binding: false,
         flip_v: true,
         optimize: true,
         implicit_derivatives,
         host_derivatives,
+        explicit_bindings: false,
     }
 }
 
@@ -80,7 +81,7 @@ fn with_host_derivatives_every_fixture_validates() {
                 "{tag}: {}",
                 c.code
             );
-            assert!(c.code.contains("register(b32, space0)") || !c.code.contains("ConstantBuffer"), "{tag}");
+            assert!(!c.code.contains("register("), "{tag}: {}", c.code);
             assert_validated(&tag, crate::validate::check_with_compute(&tag, &c.code, &c.reflection));
         }
     }
@@ -139,6 +140,45 @@ fn host_derivatives_carry_a_scaled_uv_to_its_sample() {
     assert!(text.contains("n0_dx = shadewire_host_texcoord_0_dx();"), "{text}");
     assert!(text.contains("n0_dy = shadewire_host_texcoord_0_dy();"), "{text}");
     assert!(text.contains(".SampleGrad(shadewire_s0, float2(n2.x, 1.0 - n2.y), float2(n2_dx.x, -n2_dx.y), float2(n2_dy.x, -n2_dy.y))"), "{text}");
-    assert!(text.contains("register(t32, space0)") && text.contains("register(s33, space0)"), "{text}");
+    assert!(text.contains("Texture2D<float4> shadewire_t0;") && text.contains("SamplerState shadewire_s0;"), "{text}");
+    assert!(!text.contains("register("), "{text}");
     assert_validated("scaled_uv_host", crate::validate::check_with_compute("scaled_uv_host", text, &c.reflection));
+}
+
+#[test]
+fn without_explicit_bindings_no_register_is_printed() {
+    // Sandtable's options, the derivatives as its visibility buffer shades: every resource is bare, whatever
+    // the fixture, and still validates as pixel and compute shader (the registers left to dxc).
+    for (name, dag) in fixtures::all() {
+        let c = compile_fixture(&dag, &sandtable_options(true, true));
+        let tag = format!("{name}_bare");
+        assert!(!c.code.contains("register(") && !c.code.contains(", space"), "{tag}: {}", c.code);
+        assert_validated(&tag, crate::validate::check_with_compute(&tag, &c.code, &c.reflection));
+    }
+    let c = compile_fixture(&fixtures::everything(), &sandtable_options(true, true));
+    assert!(c.code.contains("ConstantBuffer<MaterialUniforms> shadewire_u;"), "{}", c.code);
+    assert!(c.code.contains("Texture2D<float4> shadewire_t0;"), "{}", c.code);
+    assert!(c.code.contains("SamplerState shadewire_s0;"), "{}", c.code);
+}
+
+#[test]
+fn explicit_bindings_only_change_the_printed_registers() {
+    // On (the default), the text is as before; off, the same text with the annotations gone, and the reflection,
+    // names and numbers alike, is the same.
+    let dag = fixtures::everything();
+    let on = CompileOptions { explicit_bindings: true, ..sandtable_options(true, false) };
+    let off = sandtable_options(true, false);
+    let (a, b) = (compile_fixture(&dag, &on), compile_fixture(&dag, &off));
+    assert!(a.code.contains("register(b0, space0)") && a.code.contains("register(t1, space0)"), "{}", a.code);
+    let stripped: Vec<String> = a
+        .code
+        .lines()
+        .map(|l| match l.find(" : register(") {
+            Some(i) => format!("{};", &l[..i]),
+            None => l.to_string(),
+        })
+        .collect();
+    assert_eq!(stripped.join("\n"), b.code.trim_end_matches('\n'));
+    assert_eq!(format!("{:?}", a.reflection), format!("{:?}", b.reflection));
+    assert!(CompileOptions::default().explicit_bindings);
 }
