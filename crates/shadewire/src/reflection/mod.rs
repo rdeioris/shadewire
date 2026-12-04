@@ -1,4 +1,5 @@
 mod context;
+pub mod contract;
 mod depends;
 pub mod live;
 mod params;
@@ -12,6 +13,7 @@ use serde::Serialize;
 use crate::{ClosureGraph, Dag, Error, NodeKind, Type, UiHints, Value, structure_hash};
 
 pub use context::{ContextEntry, ContextReflection, GeomPropReflection};
+pub use contract::{CONTRACT_VERSION, Contract, Coverage, HostFunction, OpacityModule};
 pub use depends::FieldDepends;
 pub use params::ParamReflection;
 pub use textures::TextureReflection;
@@ -63,6 +65,8 @@ pub struct Reflection {
     /// The closure tree of a `surface` model; its field names are keys of `params`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closure: Option<ClosureGraph>,
+    /// What a host splicing the code into its own shader must match; see [`Contract`].
+    pub contract: Contract,
 }
 
 /// What a host must bind and provide for `dag`. Fails when two context reads
@@ -104,7 +108,7 @@ pub fn reflect(dag: &Dag, bindings: &BindingOptions, source: &SourceInfo) -> Res
         }
     }
 
-    Ok(Reflection {
+    let mut reflection = Reflection {
         shadewire: env!("CARGO_PKG_VERSION").to_string(),
         source: source.source.clone(),
         mtlx_version: source.mtlx_version.clone(),
@@ -120,7 +124,10 @@ pub fn reflect(dag: &Dag, bindings: &BindingOptions, source: &SourceInfo) -> Res
         displacement: None,
         approximations,
         closure: dag.surface.closure.clone(),
-    })
+        contract: contract::Contract::default(),
+    };
+    reflection.contract = contract::contract(dag, &reflection);
+    Ok(reflection)
 }
 
 #[cfg(test)]

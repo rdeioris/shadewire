@@ -68,6 +68,7 @@ caller (your code, the CLI, the C API) composes them.
 | `shadewire-capi` | C API (`shadewire.h`): MaterialX, Blender or Unreal graphs or MDL → code in any back end's language + reflection | `shadewire`, `shadewire-mtlx`, `shadewire-blender`, `shadewire-unreal`, `shadewire-mdl`, `shadewire-nodes`, the back ends |
 | `shadewire-bevy` | Bevy 0.20: MaterialX → a `StandardMaterial` extension with a generated fragment shader (`ShadewirePlugin`, `FromMtlx`) | `shadewire`, `shadewire-mtlx`, `shadewire-nodes`, `shadewire-wgsl`, `bevy` |
 | `shadewire-godot` | Godot 4.4+ extension (gdext; its own workspace, Rust 1.94): `.mtlx` → `ShaderMaterial` at runtime (`Shadewire`, `load()`) and on import | `shadewire`, `shadewire-mtlx`, `shadewire-nodes`, `shadewire-gdshader`, `godot` |
+| `shadewire-wasm` | WebAssembly for a page to `import()` on demand (wasm-bindgen; its own workspace, not published): MaterialX, Blender graph or MDL text in, WGSL + reflection out | `shadewire`, `shadewire-mtlx`, `shadewire-blender`, `shadewire-mdl`, `shadewire-nodes`, `shadewire-wgsl` |
 | `shadewire-py` | the `shadewire` Python module (PyO3, stable ABI from CPython 3.8): `shadewire.mtlx`, `.blender`, `.unreal`, `.mdl`, `.wgsl`, `.glsl`, `.hlsl`, `.msl` | `shadewire`, `shadewire-mtlx`, `shadewire-blender`, `shadewire-unreal`, `shadewire-mdl`, `shadewire-nodes`, the back ends |
 
 Each back end is a printer of the shared shader tree: everything they have in common (the material's code, the
@@ -426,6 +427,52 @@ In the uniform block a `boolean` uniform is a `u32` (0 or 1), since WGSL has no 
 
 `structure_hash` covers the material's graph only: its shape, constants, textures, geomprop defaults and ui attributes, with uniform values left out. The code also depends on its language, the bind `group`, the first binding, the V flip and whether the uniform binding is reserved, so a shader cache keys on `(structure_hash, language, group, first_binding, flip_v, reserve_uniform_binding)`.
 
+## Host contract
+
+A renderer that splices the generated code into its own fragment shader (defining the `shadewire_host_*` functions
+and lighting the model struct itself) reads `reflection.contract`:
+
+- `version`: an integer, now 1. It goes up whenever a host function's signature, the model struct's layout rules, an
+  entry point's signature or the meaning of a contract member changes. **Refuse a version you do not know.**
+- `model` and `struct`: the shading model and the struct `shadewire_eval_surface()` returns; `fields`: its members
+  in declaration order, each `{name, type}` (the name as the code spells it).
+- `entry_points`: `shadewire_eval_surface() -> <struct>`, `shadewire_eval_opacity() -> f32` and
+  `shadewire_eval_coverage() -> f32`.
+- `host_functions`: every `shadewire_host_*` function the code calls, sorted, each `{name, params, returns}`.
+- `opacity` and `coverage`: what the two scalar entry points return. `kind` is `opaque` (the constant 1), `constant`
+  (`value`), `uniform` (from uniforms only, one value per draw) or `varying` (per fragment); `host_functions` lists
+  the host functions each calls, and `depends` what it reads, as a field's `depends` does.
+- `transmission`: whether the model's transmission is on, so coverage can be below opacity.
+- `opacity_module.host_functions`: what the opacity module calls (both entry points' lists together).
+
+Types are IR type names: `float` is `f32`, `integer` `i32`, `boolean` `bool`, `vector2` `vec2<f32>`, `vector3` and
+`color3` `vec3<f32>`, `vector4` and `color4` `vec4<f32>` (in GLSL, HLSL and MSL their equivalents).
+
+**Opacity.** `shadewire_eval_opacity()` computes the model's opacity and nothing else: the material's nodes are cut
+to what opacity reads and optimized again, so a perforated or cut-out material evaluates its pattern, not its
+noise roughness or base color. `open_pbr_surface` reads `geometry_opacity`; `standard_surface`, `surface_unlit` and
+`UsdPreviewSurface` `opacity` (a color by its luminance; UsdPreviewSurface cuts at an `opacityThreshold` above 0);
+`gltf_pbr` its `alpha` by `alpha_mode` (OPAQUE 1, MASK 0 or 1 at `alpha_cutoff`, BLEND as is); a closure tree its
+cutout field. Other models are opaque. Each library back end (WGSL, GLSL, HLSL, MSL) also writes an *opacity
+module* (`Compiled::opacity_code`, the CLI's `--opacity-output`, C's `shadewire_compiled_opacity_code`): the two scalar entry points alone, with only the
+resources (at the material's bindings), tables, library code and host functions they need, for a depth, pick or
+shadow pass that defines only `opacity_module.host_functions`.
+
+**Coverage, for hashed transparency.** A surface that transmits light does not hide what is behind it, but dithered
+coverage can only draw it or not. `shadewire_eval_coverage()` is the opacity less what the dielectric base lets
+through:
+
+    coverage = opacity × (1 − transmission × (1 − metalness) × luminance(transmission_tint) × (1 − F0)),
+    F0 = ((ior − 1) / (ior + 1))²
+
+so clear glass of IOR 1.5 covers what it reflects at normal incidence (4 %), tinted glass also what it absorbs,
+and dark glass nearly everything. It is an approximation: it ignores the angle (Fresnel rises at grazing angles),
+thickness, roughness and refraction. The weight, tint, IOR and metalness are `transmission_weight`,
+`transmission_color`, `specular_ior` and `base_metalness` for `open_pbr_surface`; `transmission`,
+`transmission_color`, `specular_IOR` and `metalness` for `standard_surface`; `transmission`, `base_color`, `ior`
+and `metallic` for `gltf_pbr` (KHR_materials_transmission tints by the base color). Without transmission coverage is
+the opacity.
+
 ## Languages
 
 Bindings follow the reflection's numbers in each language's terms:
@@ -435,8 +482,9 @@ Bindings follow the reflection's numbers in each language's terms:
   from GLSL 420 and ES 310; before, bind them by name (`MaterialUniforms`, `shadewire_t{index}`).
 - HLSL: `register(b|t|s{binding}, space{group})`; the uniform block (a `ConstantBuffer`) padded to the reflected
   offsets.
-- MSL: Metal has no global resources, so `shadewire_eval_surface` takes them as trailing parameters (the uniform
-  block, then each texture and sampler); the uniform block padded to the reflected offsets.
+- MSL: Metal has no global resources, so `shadewire_eval_surface` (and each function that reads one, the opacity
+  entry points among them) takes them as trailing parameters (the uniform block, then each texture and sampler);
+  the uniform block padded to the reflected offsets.
 
 - gdshader: a complete `shader_type spatial;` file, bound by name: uniforms keep their authored names, textures are
   `shadewire_t{index}`.
@@ -449,6 +497,37 @@ glslangValidator for GLSL, dxc for HLSL (found on PATH, in `$VULKAN_SDK/Bin`, or
 `$SHADEWIRE_MDLC`) and Godot itself for gdshader (below). `$SHADEWIRE_MDL_SDK`, an MDL SDK checkout, also has
 the MDL front end parse every module of the SDK and lower its example materials.
 `SHADEWIRE_REQUIRE_TOOLS=1` makes a missing one a failure.
+
+## WebAssembly
+
+`crates/shadewire-wasm` is the compiler for a web page that loads it only when it needs it: MaterialX, a Blender
+material graph or an MDL module in, WGSL and the reflection (with the host contract) out. It is its own workspace,
+with a release profile for size (`opt-level = "s"`, LTO, one codegen unit, `panic = "abort"`) and no CLI
+dependencies. Build it with the `wasm-bindgen` CLI of the version its `Cargo.toml` pins:
+
+    cd crates/shadewire-wasm
+    cargo build --release --target wasm32-unknown-unknown
+    wasm-bindgen --target web --out-dir pkg <target dir>/wasm32-unknown-unknown/release/shadewire_wasm.wasm
+
+The module is about 4.0 MB (850 KB gzipped, 630 KB with brotli), most of it the MaterialX and MDL libraries it
+embeds. Import it lazily:
+
+```js
+const shadewire = await import("./pkg/shadewire_wasm.js");
+await shadewire.default(); // fetches shadewire_wasm_bg.wasm
+if (shadewire.contract_version() !== 1) throw new Error("unknown shadewire contract");
+const out = shadewire.compile_mtlx(text, JSON.stringify({ location: "brass.mtlx" }));
+const reflection = JSON.parse(out.reflection);
+// out.code: the material; out.opacity_code: the depth, pick and shadow passes' module; out.warnings
+```
+
+`compile_mtlx`, `compile_blender` and `compile_mdl` take the text and options as JSON (or `""` for the defaults);
+`compile` takes a `format` among them (`mtlx`, the default, `blender` or `mdl`). The options are `material`, `location`, `includes` (MaterialX `xi:include`s by `href`: nothing is fetched), `models`,
+`working_colorspace`, `values_as_uniforms`, `max_nodes`, `distill`, `group`, `first_binding`,
+`reserve_uniform_binding`, `flip_v`, `optimize`, `implicit_derivatives` and `host_derivatives`; an unknown key is an
+error. An MDL material is distilled to `open_pbr_surface` unless `models` or `distill` say otherwise; it imports the
+standard modules and `::base` only. Errors are thrown as `Error`s. The front ends run on the main stack (wasm has no
+threads), which the build makes 16 MB.
 
 ## Development
 

@@ -121,6 +121,16 @@ fn shadewire_eval_surface() -> OpenPbrSurface {
     let n5: vec3<f32> = n1 + (n0 - n1) * n4;
     return OpenPbrSurface(n5, n4);
 }
+
+fn shadewire_eval_opacity() -> f32 {
+    let n0: f32 = 1.0;
+    return n0;
+}
+
+fn shadewire_eval_coverage() -> f32 {
+    let n0: f32 = 1.0;
+    return n0;
+}
 ";
     assert_eq!(text, expected);
     check(&text, &r).unwrap();

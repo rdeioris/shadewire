@@ -15,6 +15,7 @@ pub mod export;
 pub mod interpret;
 mod node;
 mod op;
+pub mod opacity;
 pub mod ops;
 pub mod optimize;
 pub mod reflection;

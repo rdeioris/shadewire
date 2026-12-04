@@ -63,10 +63,32 @@ pub fn table_items(dag: &Dag) -> Vec<Item> {
 /// One `let` per live node, in node order. Live uniforms are numbered in node order, exactly as reflection lists
 /// them.
 pub fn node_lets(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Vec<Stmt> {
-    let live = live_nodes(dag);
-    let carried = if options.host_derivatives { cone(dag, &live) } else { vec![false; dag.nodes.len()] };
     let members = UniformNames::new(reflection);
     let mut uniform_index = 0;
+    lets(dag, reflection, options, &mut |_| {
+        uniform_index += 1;
+        members.member(uniform_index - 1).to_string()
+    })
+}
+
+/// [`node_lets`] for a DAG cut from the material's (`crate::opacity`), whose uniforms are a subset of those
+/// `reflection` lists: each reads the block member of the first reflected uniform of its name.
+pub fn subset_lets(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Vec<Stmt> {
+    let members = UniformNames::new(reflection);
+    lets(dag, reflection, options, &mut |name| {
+        let index = reflection.uniforms.iter().position(|u| u.name == name).expect("the material reflects the uniform");
+        members.member(index).to_string()
+    })
+}
+
+fn lets(
+    dag: &Dag,
+    reflection: &Reflection,
+    options: &MaterialOptions,
+    member_of: &mut dyn FnMut(&str) -> String,
+) -> Vec<Stmt> {
+    let live = live_nodes(dag);
+    let carried = if options.host_derivatives { cone(dag, &live) } else { vec![false; dag.nodes.len()] };
     let mut lines = Vec::new();
     for (i, n) in dag.nodes.iter().enumerate() {
         if !live[i] {
@@ -75,9 +97,8 @@ pub fn node_lets(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) 
         let id = NodeId(i as u32);
         let ty = Ty::of(n.ty);
         let value = match &n.kind {
-            NodeKind::Uniform { .. } => {
-                let member = members.member(uniform_index).to_string();
-                uniform_index += 1;
+            NodeKind::Uniform { name, .. } => {
+                let member = member_of(name);
                 let block = Expr::name(UNIFORMS, Ty::Struct(UNIFORM_STRUCT.into()));
                 // Booleans are stored as u32.
                 if ty == Ty::BOOL {

@@ -1,6 +1,6 @@
 //! The material's code as a tree: the model struct, the uniform block and textures, the host functions it calls,
-//! the support library items it needs, `shadewire_eval_surface()` and, with a closure tree, the functions
-//! evaluating it.
+//! the support library items it needs, `shadewire_eval_surface()`, `shadewire_eval_opacity()`,
+//! `shadewire_eval_coverage()` and, with a closure tree, the functions evaluating it.
 
 pub mod closure;
 pub mod derivative;
@@ -8,11 +8,12 @@ pub mod nodes;
 pub mod ops;
 pub mod values;
 
+use crate::reflection::contract::{self, EVAL_COVERAGE, EVAL_OPACITY, EVAL_SURFACE};
 use crate::shader::ast::*;
 use crate::shader::library;
 use crate::shader::names::{UniformNames, ident, struct_name};
-use crate::{Dag, HOST_PREFIX, NodeId, NodeKind, Reflection};
-use nodes::{UNIFORM_STRUCT, UNIFORMS, node_lets, pure, sampler_name, texture_name};
+use crate::{Dag, NodeId, NodeKind, Reflection};
+use nodes::{UNIFORM_STRUCT, UNIFORMS, node_lets, pure, sampler_name, subset_lets, texture_name};
 use values::{cast, node};
 
 /// How the material's code samples and differentiates.
@@ -85,30 +86,15 @@ pub fn texture_items(reflection: &Reflection) -> Vec<Item> {
 /// The host functions the code calls, as reflection lists them: the context reads, the geomprops and the
 /// transforms.
 pub fn host_functions(reflection: &Reflection) -> Vec<Function> {
-    let context = &reflection.context;
-    let mut out = Vec::new();
-    let read = |name: String, ty| Function { name, params: Vec::new(), ret: Ty::of(ty), body: Vec::new() };
-    for entry in context.varyings.iter().chain(&context.derived).chain(&context.globals) {
-        out.push(read(format!("{HOST_PREFIX}{}", entry.name), entry.ty));
-    }
-    for g in &context.geomprops {
-        out.push(read(g.function.clone(), g.ty));
-    }
-    // The derivatives of the reads, with host derivatives (`derivative`).
-    for entry in &context.derivatives {
-        for axis in ["_dx", "_dy"] {
-            out.push(read(format!("{HOST_PREFIX}{}{axis}", entry.name), entry.ty));
-        }
-    }
-    for t in &context.transforms {
-        out.push(Function {
-            name: format!("{HOST_PREFIX}{t}"),
-            params: vec![("v".into(), Ty::vec(3))],
-            ret: Ty::vec(3),
+    contract::host_functions(&reflection.context)
+        .into_iter()
+        .map(|f| Function {
+            name: f.name,
+            params: f.params.into_iter().map(|p| (p.name, Ty::of(p.ty))).collect(),
+            ret: Ty::of(f.returns),
             body: Vec::new(),
-        });
-    }
-    out
+        })
+        .collect()
 }
 
 /// `shadewire_eval_surface()`: the live nodes' lets, then the model struct in field order.
@@ -118,7 +104,66 @@ pub fn eval_surface(dag: &Dag, reflection: &Reflection, options: &MaterialOption
     let fields =
         dag.surface.fields.iter().map(|f| cast(node(f.node, Ty::of(dag.node(f.node).ty)), &Ty::of(f.ty))).collect();
     body.push(Stmt::Return(Some(Expr::construct(model.clone(), fields))));
-    Function { name: "shadewire_eval_surface".into(), params: Vec::new(), ret: model, body }
+    Function { name: EVAL_SURFACE.into(), params: Vec::new(), ret: model, body }
+}
+
+/// `fn {name}() -> f32` over a DAG cut from the material's (`crate::opacity`): only its live nodes' lets.
+fn eval_subset(sub: &Dag, reflection: &Reflection, options: &MaterialOptions, name: &str) -> Function {
+    let mut body = subset_lets(sub, reflection, options);
+    let field = &sub.surface.fields[0];
+    body.push(Stmt::Return(Some(cast(node(field.node, Ty::of(sub.node(field.node).ty)), &Ty::F32))));
+    Function { name: name.into(), params: Vec::new(), ret: Ty::F32, body }
+}
+
+/// `shadewire_eval_opacity()`: the material's opacity (`crate::opacity::opacity_dag`) and nothing else, for a
+/// host's depth, pick and shadow passes.
+pub fn eval_opacity(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Function {
+    eval_subset(&crate::opacity::opacity_dag(dag), reflection, options, EVAL_OPACITY)
+}
+
+/// `shadewire_eval_coverage()`: the coverage a hashed transparency draws the material with
+/// (`crate::opacity::coverage_dag`).
+pub fn eval_coverage(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Function {
+    eval_subset(&crate::opacity::coverage_dag(dag), reflection, options, EVAL_COVERAGE)
+}
+
+/// What a host's depth, pick and shadow passes compile: `shadewire_eval_opacity()` and `shadewire_eval_coverage()`
+/// with only the resources, tables, host function declarations and library items they read, so the host defines
+/// only `contract.opacity_module.host_functions`. Resources keep the material's bindings.
+pub fn opacity_material(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Module {
+    let subs = [crate::opacity::opacity_dag(dag), crate::opacity::coverage_dag(dag)];
+    let contract = &reflection.contract;
+    let depends = [&contract.opacity.depends, &contract.coverage.depends];
+    let mut items = Vec::new();
+    if depends.iter().any(|d| !d.uniforms.is_empty()) {
+        items.extend(uniform_items(reflection));
+    }
+    let textures = Reflection {
+        textures: reflection
+            .textures
+            .iter()
+            .filter(|t| depends.iter().any(|d| d.textures.contains(&t.index)))
+            .cloned()
+            .collect(),
+        ..reflection.clone()
+    };
+    items.extend(texture_items(&textures));
+    let mut tables = nodes::table_items(&subs[0]);
+    for t in nodes::table_items(&subs[1]) {
+        if !tables.contains(&t) {
+            tables.push(t);
+        }
+    }
+    items.extend(tables);
+    let needed = &contract.opacity_module.host_functions;
+    items.extend(host_functions(reflection).into_iter().filter(|f| needed.contains(&f.name)).map(Item::Extern));
+    let files: Vec<&str> = subs.iter().flat_map(library::names_for).collect();
+    for file in library::FILES.into_iter().filter(|f| files.contains(f)) {
+        items.extend(library::module(file).items.iter().cloned());
+    }
+    items.push(Item::Function(eval_subset(&subs[0], reflection, options, EVAL_OPACITY)));
+    items.push(Item::Function(eval_subset(&subs[1], reflection, options, EVAL_COVERAGE)));
+    Module { items }
 }
 
 /// The whole material: structs, resources, host function declarations, library items, `shadewire_eval_surface`
@@ -131,6 +176,8 @@ pub fn material(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -
     items.extend(host_functions(reflection).into_iter().map(Item::Extern));
     items.extend(library::items_for(dag));
     items.push(Item::Function(eval_surface(dag, reflection, options)));
+    items.push(Item::Function(eval_opacity(dag, reflection, options)));
+    items.push(Item::Function(eval_coverage(dag, reflection, options)));
     items.extend(closure::closure_items(dag));
     items.extend(closure::ambient_items(dag));
     Module { items }

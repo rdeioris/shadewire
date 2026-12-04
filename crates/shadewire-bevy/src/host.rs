@@ -244,6 +244,7 @@ mod tests {
             displacement: None,
             approximations: Vec::new(),
             closure: None,
+            contract: Default::default(),
         }
     }
 

@@ -112,6 +112,12 @@ pub fn cone(dag: &Dag, live: &[bool]) -> Vec<bool> {
 /// in `context.derivatives`, and in `context.transforms` the vector transform a differentiated point transform's
 /// derivative moves by.
 pub fn reflect(dag: &Dag, reflection: &mut Reflection) {
+    reflect_reads(dag, reflection);
+    reflection.contract = crate::reflection::contract::contract(dag, reflection);
+}
+
+/// [`reflect`] without refreshing the contract.
+pub fn reflect_reads(dag: &Dag, reflection: &mut Reflection) {
     let carried = cone(dag, &crate::reflection::live::live_nodes(dag));
     let mut derivatives: Vec<ContextEntry> = Vec::new();
     let mut transforms = reflection.context.transforms.clone();

@@ -806,5 +806,189 @@ expression: "serde_json::to_string_pretty(&compiled.reflection).unwrap()"
     "transforms": []
   },
   "displacement": null,
-  "approximations": []
+  "approximations": [],
+  "contract": {
+    "version": 1,
+    "model": "gltf_pbr",
+    "struct": "GltfPbr",
+    "fields": [
+      {
+        "name": "base_color",
+        "type": "color3"
+      },
+      {
+        "name": "metallic",
+        "type": "float"
+      },
+      {
+        "name": "roughness",
+        "type": "float"
+      },
+      {
+        "name": "normal",
+        "type": "vector3"
+      },
+      {
+        "name": "tangent",
+        "type": "vector3"
+      },
+      {
+        "name": "occlusion",
+        "type": "float"
+      },
+      {
+        "name": "transmission",
+        "type": "float"
+      },
+      {
+        "name": "specular",
+        "type": "float"
+      },
+      {
+        "name": "specular_color",
+        "type": "color3"
+      },
+      {
+        "name": "ior",
+        "type": "float"
+      },
+      {
+        "name": "alpha",
+        "type": "float"
+      },
+      {
+        "name": "alpha_mode",
+        "type": "integer"
+      },
+      {
+        "name": "alpha_cutoff",
+        "type": "float"
+      },
+      {
+        "name": "iridescence",
+        "type": "float"
+      },
+      {
+        "name": "iridescence_ior",
+        "type": "float"
+      },
+      {
+        "name": "iridescence_thickness",
+        "type": "float"
+      },
+      {
+        "name": "sheen_color",
+        "type": "color3"
+      },
+      {
+        "name": "sheen_roughness",
+        "type": "float"
+      },
+      {
+        "name": "clearcoat",
+        "type": "float"
+      },
+      {
+        "name": "clearcoat_roughness",
+        "type": "float"
+      },
+      {
+        "name": "clearcoat_normal",
+        "type": "vector3"
+      },
+      {
+        "name": "emissive",
+        "type": "color3"
+      },
+      {
+        "name": "emissive_strength",
+        "type": "float"
+      },
+      {
+        "name": "thickness",
+        "type": "float"
+      },
+      {
+        "name": "attenuation_distance",
+        "type": "float"
+      },
+      {
+        "name": "attenuation_color",
+        "type": "color3"
+      },
+      {
+        "name": "anisotropy_strength",
+        "type": "float"
+      },
+      {
+        "name": "anisotropy_rotation",
+        "type": "float"
+      },
+      {
+        "name": "dispersion",
+        "type": "float"
+      }
+    ],
+    "entry_points": {
+      "surface": "shadewire_eval_surface",
+      "opacity": "shadewire_eval_opacity",
+      "coverage": "shadewire_eval_coverage"
+    },
+    "host_functions": [
+      {
+        "name": "shadewire_host_normal_world",
+        "params": [],
+        "returns": "vector3"
+      },
+      {
+        "name": "shadewire_host_tangent_world",
+        "params": [],
+        "returns": "vector3"
+      }
+    ],
+    "opacity": {
+      "kind": "uniform",
+      "value": null,
+      "host_functions": [],
+      "depends": {
+        "uniforms": [
+          "alpha",
+          "alpha_cutoff",
+          "alpha_mode"
+        ],
+        "textures": [],
+        "varyings": [],
+        "derived": [],
+        "globals": [],
+        "geomprops": [],
+        "transforms": []
+      }
+    },
+    "coverage": {
+      "kind": "uniform",
+      "value": null,
+      "host_functions": [],
+      "depends": {
+        "uniforms": [
+          "alpha",
+          "alpha_cutoff",
+          "alpha_mode",
+          "base_color",
+          "ior",
+          "metallic",
+          "transmission"
+        ],
+        "textures": [],
+        "varyings": [],
+        "derived": [],
+        "globals": [],
+        "geomprops": [],
+        "transforms": []
+      }
+    },
+    "transmission": true,
+    "opacity_module": {
+      "host_functions": []
+    }
+  }
 }

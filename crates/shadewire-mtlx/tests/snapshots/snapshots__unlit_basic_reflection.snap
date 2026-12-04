@@ -123,5 +123,76 @@ expression: "serde_json::to_string_pretty(&compiled.reflection).unwrap()"
     "transforms": []
   },
   "displacement": null,
-  "approximations": []
+  "approximations": [],
+  "contract": {
+    "version": 1,
+    "model": "surface_unlit",
+    "struct": "SurfaceUnlit",
+    "fields": [
+      {
+        "name": "emission",
+        "type": "float"
+      },
+      {
+        "name": "emission_color",
+        "type": "color3"
+      },
+      {
+        "name": "transmission",
+        "type": "float"
+      },
+      {
+        "name": "transmission_color",
+        "type": "color3"
+      },
+      {
+        "name": "opacity",
+        "type": "float"
+      }
+    ],
+    "entry_points": {
+      "surface": "shadewire_eval_surface",
+      "opacity": "shadewire_eval_opacity",
+      "coverage": "shadewire_eval_coverage"
+    },
+    "host_functions": [
+      {
+        "name": "shadewire_host_texcoord_0",
+        "params": [],
+        "returns": "vector2"
+      }
+    ],
+    "opacity": {
+      "kind": "opaque",
+      "value": 1.0,
+      "host_functions": [],
+      "depends": {
+        "uniforms": [],
+        "textures": [],
+        "varyings": [],
+        "derived": [],
+        "globals": [],
+        "geomprops": [],
+        "transforms": []
+      }
+    },
+    "coverage": {
+      "kind": "opaque",
+      "value": 1.0,
+      "host_functions": [],
+      "depends": {
+        "uniforms": [],
+        "textures": [],
+        "varyings": [],
+        "derived": [],
+        "globals": [],
+        "geomprops": [],
+        "transforms": []
+      }
+    },
+    "transmission": false,
+    "opacity_module": {
+      "host_functions": []
+    }
+  }
 }

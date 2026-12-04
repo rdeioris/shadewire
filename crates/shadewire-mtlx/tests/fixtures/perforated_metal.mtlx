@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- Round holes on a 20 x 20 grid: the opacity is procedural, the roughness a noise the opacity never reads. -->
+  <nodegraph name="NG_perforated_metal">
+    <texcoord name="uv" type="vector2" />
+    <multiply name="scaled" type="vector2">
+      <input name="in1" type="vector2" nodename="uv" />
+      <input name="in2" type="float" value="20" />
+    </multiply>
+    <modulo name="cell" type="vector2">
+      <input name="in1" type="vector2" nodename="scaled" />
+      <input name="in2" type="float" value="1" />
+    </modulo>
+    <distance name="to_center" type="float">
+      <input name="in1" type="vector2" nodename="cell" />
+      <input name="in2" type="vector2" value="0.5, 0.5" />
+    </distance>
+    <ifgreater name="holes" type="float">
+      <input name="value1" type="float" nodename="to_center" />
+      <input name="value2" type="float" value="0.3" />
+      <input name="in1" type="float" value="1" />
+      <input name="in2" type="float" value="0" />
+    </ifgreater>
+    <position name="p" type="vector3" />
+    <noise3d name="grain" type="float">
+      <input name="position" type="vector3" nodename="p" />
+      <input name="amplitude" type="float" value="0.1" />
+      <input name="pivot" type="float" value="0.35" />
+    </noise3d>
+    <output name="opacity" type="float" nodename="holes" />
+    <output name="roughness" type="float" nodename="grain" />
+  </nodegraph>
+  <open_pbr_surface name="metal" type="surfaceshader">
+    <input name="base_metalness" type="float" value="1" />
+    <input name="base_color" type="color3" value="0.8, 0.8, 0.82" />
+    <input name="specular_roughness" type="float" nodegraph="NG_perforated_metal" output="roughness" />
+    <input name="geometry_opacity" type="float" nodegraph="NG_perforated_metal" output="opacity" />
+  </open_pbr_surface>
+  <surfacematerial name="perforated_metal" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="metal" />
+  </surfacematerial>
+</materialx>

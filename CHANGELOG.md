@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Host contract.** The reflection has a `contract`: a `version` (1; a host refuses one it does not know), the
+  model and its struct's fields in order, the entry points, and every `shadewire_host_*` function the code calls
+  with its signature. For renderers that splice the code into their own shader. See README, Host contract.
+- **`shadewire_eval_opacity()`.** Next to `shadewire_eval_surface()` in WGSL, GLSL, HLSL and MSL: the model's
+  opacity alone, from the material's nodes cut to what it reads and optimized again. `contract.opacity` says
+  whether it is opaque, a constant, uniform or varying, and which host functions it calls. `Compiled::opacity_code`
+  (the CLI's `--opacity-output`, C's `shadewire_compiled_opacity_code`) is a module of the opacity entry points alone, for depth, pick and shadow passes.
+- **`shadewire_eval_coverage()`.** The coverage a hashed (dithered) transparency should draw the material with: the
+  opacity less what transmission lets through, `1 − transmission × (1 − metalness) × luminance(tint) × (1 − F0)`, so
+  clear glass reads as mostly see-through. An approximation; `contract.coverage` and `contract.transmission`
+  describe it.
+- **`shadewire-wasm`.** The compiler as WebAssembly (wasm-bindgen) for a page to import lazily: MaterialX, Blender
+  graph or MDL text in, WGSL, the opacity module and the reflection out. About 4.0 MB, 850 KB gzipped. Not published.
 - **Distill: the tangent follows the rougher direction.** open_pbr_surface stretches an anisotropic lobe along
   `geometry_tangent`; where a lobe is rougher along v than u, the distilled `geometry_tangent` (and
   `geometry_coat_tangent` for a coat) is now the lobe's tangent turned about its normal. It stayed u, stretching

@@ -1,0 +1,13 @@
+---
+source: crates/shadewire-mtlx/tests/contract.rs
+expression: opacity
+---
+fn shadewire_eval_opacity() -> f32 {
+    let n0: f32 = 1.0;
+    return n0;
+}
+
+fn shadewire_eval_coverage() -> f32 {
+    let n0: f32 = 0.0947392;
+    return n0;
+}

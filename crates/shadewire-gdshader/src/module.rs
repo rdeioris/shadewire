@@ -1,5 +1,6 @@
+use shadewire::reflection::contract::{EVAL_COVERAGE, EVAL_OPACITY};
 use shadewire::shader::names::struct_name;
-use shadewire::shader::{CompileOptions, lower};
+use shadewire::shader::{CompileOptions, Item, lower};
 use shadewire::{AddressMode, Dag, Error, SourceInfo};
 
 use crate::context::{context, host_members};
@@ -30,6 +31,8 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &GdshaderOptions) -> Res
         explicit_bindings: true,
     };
     let (mut module, mut reflection, dag) = lower(dag, source, &shared)?;
+    // Godot draws its own depth and shadow passes from ALPHA: the opacity entry points are a library host's.
+    module.items.retain(|item| !matches!(item, Item::Function(f) if f.name == EVAL_OPACITY || f.name == EVAL_COVERAGE));
     limits::check_textures(reflection.textures.len(), options.max_textures)?;
     if let Some(max) = options.max_loop_iterations {
         limits::clamp_loops(&mut module, max)?;
