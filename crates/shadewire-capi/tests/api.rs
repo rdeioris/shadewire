@@ -109,7 +109,11 @@ fn the_default_example_compiles() {
     let json: serde_json::Value =
         serde_json::from_str(&text(unsafe { shadewire_compiled_reflection_json(compiled, null_mut()) })).unwrap();
     assert_eq!(json["model"], "standard_surface");
+    assert_eq!(json["contract"]["version"], 1);
     assert!(text(unsafe { shadewire_compiled_ir_dump(compiled, null_mut()) }).starts_with("model standard_surface"));
+    let opacity = text(unsafe { shadewire_compiled_opacity_code(compiled, null_mut()) });
+    assert!(opacity.contains("fn shadewire_eval_opacity() -> f32"), "{opacity}");
+    assert!(!opacity.contains("shadewire_eval_surface"), "{opacity}");
     unsafe { shadewire_compiled_free(compiled) };
     unsafe { shadewire_ir_free(ir) };
 }

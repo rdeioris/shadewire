@@ -207,7 +207,7 @@ fn compile(ir: &MaterialIr, args: &CompileArgs) -> Result<Compiled, Error> {
         Lang::Msl => shadewire_msl::compile(dag, source, &options),
         Lang::Gdshader => {
             let out = shadewire_gdshader::compile(dag, source, &gdshader_options(args))?;
-            Ok(Compiled { code: out.code, reflection: out.reflection, dag: out.dag })
+            Ok(Compiled { code: out.code, opacity_code: None, reflection: out.reflection, dag: out.dag })
         }
         Lang::Mdl => {
             let name = args.material.clone().unwrap_or_else(|| "material".to_string());
@@ -248,6 +248,12 @@ fn compile_command(args: &CompileArgs) -> Result<(), Error> {
     if let Some(path) = &args.reflection {
         let json = serde_json::to_string_pretty(&compiled.reflection).map_err(|e| Error::Io(e.to_string()))?;
         std::fs::write(path, json).map_err(|e| io(e, path))?;
+    }
+    if let Some(path) = &args.opacity_output {
+        let Some(code) = &compiled.opacity_code else {
+            return Err(Error::Io(format!("{:?} writes no opacity module", args.lang)));
+        };
+        std::fs::write(path, code).map_err(|e| io(e, path))?;
     }
     match &args.output {
         Some(path) => std::fs::write(path, &compiled.code).map_err(|e| io(e, path))?,

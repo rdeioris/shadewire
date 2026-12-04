@@ -546,6 +546,16 @@ const char *shadewire_compiled_language(const struct shadewire_compiled *c);
 const char *shadewire_compiled_code(const struct shadewire_compiled *c,
                                     size_t *len);
 
+// The opacity module, valid until `c` is freed: `shadewire_eval_opacity()` and `shadewire_eval_coverage()` alone,
+// calling only the host functions the reflection's `contract.opacity_module.host_functions` lists, for a host's
+// depth, pick and shadow passes (see the README's Host contract). See `shadewire_compiled_code` for `len`. NULL
+// (and 0) when `c` is NULL or its language writes none (MDL).
+//
+// # Safety
+// As `shadewire_compiled_code`.
+const char *shadewire_compiled_opacity_code(const struct shadewire_compiled *c,
+                                            size_t *len);
+
 // The reflection as pretty-printed JSON (bindings, uniforms with offsets and defaults, textures, the host functions
 // the code calls, each field's kind, the closure tree of a `surface` material), valid until `c` is freed; see
 // `shadewire_compiled_code` for `len`.

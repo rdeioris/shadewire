@@ -25,6 +25,7 @@ pub struct shadewire_compiled {
     pub(crate) compiled: Compiled,
     language: &'static CStr,
     code: CString,
+    opacity_code: Option<CString>,
     reflection_json: CString,
     model_struct: CString,
     dump: OnceLock<CString>,
@@ -51,6 +52,7 @@ fn build(
     Ok(shadewire_compiled {
         language,
         code: c_string(compiled.code.clone()),
+        opacity_code: compiled.opacity_code.clone().map(c_string),
         reflection_json: c_string(json),
         model_struct: c_string(model_struct_name(&compiled.reflection.model)),
         dump: OnceLock::new(),
@@ -109,6 +111,24 @@ pub unsafe extern "C" fn shadewire_compiled_language(c: *const shadewire_compile
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shadewire_compiled_code(c: *const shadewire_compiled, len: *mut usize) -> *const c_char {
     unsafe { text_of(c, len, |c| &c.code) }
+}
+
+/// The opacity module, valid until `c` is freed: `shadewire_eval_opacity()` and `shadewire_eval_coverage()` alone,
+/// calling only the host functions the reflection's `contract.opacity_module.host_functions` lists, for a host's
+/// depth, pick and shadow passes (see the README's Host contract). See `shadewire_compiled_code` for `len`. NULL
+/// (and 0) when `c` is NULL or its language writes none (MDL).
+///
+/// # Safety
+/// As `shadewire_compiled_code`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shadewire_compiled_opacity_code(
+    c: *const shadewire_compiled,
+    len: *mut usize,
+) -> *const c_char {
+    match unsafe { c.as_ref() }.and_then(|c| c.opacity_code.as_ref()) {
+        Some(text) => unsafe { out_str(text, len) },
+        None => unsafe { null_str(len) },
+    }
 }
 
 /// The reflection as pretty-printed JSON (bindings, uniforms with offsets and defaults, textures, the host functions

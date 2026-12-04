@@ -191,6 +191,10 @@ pub struct CompileArgs {
     /// The GLSL version: default 420 for `glsl`, 300 for `glsl-es`
     #[arg(long)]
     pub glsl_version: Option<u16>,
+    /// Write the opacity module here: `shadewire_eval_opacity()` and `shadewire_eval_coverage()` alone, for a
+    /// host's depth, pick and shadow passes (WGSL, GLSL, HLSL and MSL)
+    #[arg(long)]
+    pub opacity_output: Option<PathBuf>,
     /// Write the reflection JSON here
     #[arg(long)]
     pub reflection: Option<PathBuf>,

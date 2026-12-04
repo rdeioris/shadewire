@@ -84,7 +84,7 @@ pub use builder::{
 pub use compiled::{
     shadewire_compile, shadewire_compiled, shadewire_compiled_code, shadewire_compiled_free,
     shadewire_compiled_ir_dump, shadewire_compiled_language, shadewire_compiled_model_struct,
-    shadewire_compiled_reflection_json,
+    shadewire_compiled_opacity_code, shadewire_compiled_reflection_json,
 };
 pub use dependencies::{
     shadewire_dependencies, shadewire_dependencies_file, shadewire_dependencies_file_count,
