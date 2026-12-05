@@ -27,7 +27,8 @@ pub struct Options {
     pub material: Option<String>,
     /// The document's location: errors cite it, MaterialX includes and MDL imports resolve against it.
     pub location: Option<String>,
-    /// The documents MaterialX `xi:include`s read, by `href`: nothing is fetched.
+    /// What the document reads besides itself; nothing is fetched. MaterialX: the `xi:include`d documents by
+    /// `href`. MDL: the imported modules by absolute name (`::studio::paint`, or `studio::paint`).
     pub includes: BTreeMap<String, String>,
     /// The surface models the host accepts (`IrOptions::models`).
     pub models: Option<Vec<String>>,
@@ -148,13 +149,13 @@ pub fn blender(text: &str, options: &Options) -> Result<Compiled, String> {
 }
 
 /// An MDL module's material to WGSL, distilled to `open_pbr_surface` unless `options` says otherwise. The standard
-/// modules and `::base` are built in; there is no file system to import others from.
+/// modules and `::base` are built in; others come from `options.includes`, by absolute module name.
 pub fn mdl(text: &str, options: &Options) -> Result<Compiled, String> {
     let mut ir_options = options.ir();
     if options.distill.is_none() && options.models.is_none() {
         ir_options.distill = true;
     }
-    let resolver = shadewire_mdl::Resolver::new(Vec::new());
+    let resolver = shadewire_mdl::Resolver::in_memory(options.includes.clone());
     let ir =
         shadewire_mdl::to_ir(text, options.location.as_deref(), options.material.as_deref(), &ir_options, &resolver)
             .map_err(|e| e.to_string())?;

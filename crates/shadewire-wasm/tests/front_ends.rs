@@ -105,3 +105,19 @@ fn compile_picks_the_front_end_by_format() {
     let unknown = Options::parse(r#"{"format": "usd"}"#).unwrap();
     assert!(any("", &unknown).unwrap_err().contains("unknown format"));
 }
+
+#[test]
+fn mdl_imports_come_from_the_options() {
+    let module = "mdl 1.7;
+import ::df::*;
+import ::studio::paint::*;
+                  export material m() = material(surface: material_surface(scattering: df::diffuse_reflection_bsdf(tint: ::studio::paint::tint())));
+";
+    let lib = "mdl 1.7;
+export color tint() { return color(0.25); }
+";
+    let options = Options { includes: [("::studio::paint".into(), lib.into())].into(), ..Options::default() };
+    let r = check(mdl(module, &options).unwrap());
+    assert_eq!(r["model"], "open_pbr_surface");
+    assert!(mdl(module, &Options::default()).is_err());
+}

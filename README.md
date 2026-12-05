@@ -522,11 +522,12 @@ const reflection = JSON.parse(out.reflection);
 ```
 
 `compile_mtlx`, `compile_blender` and `compile_mdl` take the text and options as JSON (or `""` for the defaults);
-`compile` takes a `format` among them (`mtlx`, the default, `blender` or `mdl`). The options are `material`, `location`, `includes` (MaterialX `xi:include`s by `href`: nothing is fetched), `models`,
+`compile` takes a `format` among them (`mtlx`, the default, `blender` or `mdl`). The options are `material`, `location`, `includes` (what the document reads besides itself, as texts: MaterialX `xi:include`s by `href`, MDL imports by
+absolute module name such as `::studio::paint`; nothing is fetched), `models`,
 `working_colorspace`, `values_as_uniforms`, `max_nodes`, `distill`, `group`, `first_binding`,
 `reserve_uniform_binding`, `flip_v`, `optimize`, `implicit_derivatives` and `host_derivatives`; an unknown key is an
-error. An MDL material is distilled to `open_pbr_surface` unless `models` or `distill` say otherwise; it imports the
-standard modules and `::base` only. Errors are thrown as `Error`s. The front ends run on the main stack (wasm has no
+error. An MDL material is distilled to `open_pbr_surface` unless `models` or `distill` say otherwise; the standard modules and
+`::base` are built in. Errors are thrown as `Error`s. The front ends run on the main stack (wasm has no
 threads), which the build makes 16 MB.
 
 ## Development
