@@ -433,6 +433,19 @@ fn a_search_path_module_reexporting_its_own_name_reexports_the_vendored_one() {
 }
 
 #[test]
+fn an_in_memory_module_is_imported_by_its_absolute_name() {
+    let lib = "mdl 1.7;
+export color tint() { return color(0.25); }
+";
+    let resolver = Resolver::in_memory([("studio::paint".to_string(), lib.to_string())]);
+    let text = diffuse("1.7", "import ::studio::paint::*;", "color c = ::studio::paint::tint()", "c");
+    let ir = lower_with(&text, &resolver).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(field_value(&ir, "c0_color"), Value::Color3([0.25; 3]));
+    // Not given, it is not found.
+    assert!(lower_with(&text, &Resolver::default()).is_err());
+}
+
+#[test]
 fn an_enum_chosen_by_a_uniform_is_fixed_at_its_value() {
     let prelude =
         "enum kind { kind_a, kind_b };\ncolor pick(kind k) { return k == kind_a ? color(0.25) : color(1.0); }";

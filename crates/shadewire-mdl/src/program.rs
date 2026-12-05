@@ -2,7 +2,7 @@
 //! the vendored ones (the standard modules' declarations, `::base`, `::nvidia::core_definitions` and the prelude
 //! holding `material` and its parts). Each module's names: what it declares, exports and imports.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use shadewire::{Error, Location};
@@ -18,11 +18,23 @@ use crate::types::{EnumId, StructId};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resolver {
     pub paths: Vec<PathBuf>,
+    /// Module texts by absolute name (`::a::b`), for hosts without a file system: looked up after the search path
+    /// and before the vendored modules. An in-memory module has no folder, so its own imports are absolute.
+    pub modules: BTreeMap<String, String>,
 }
 
 impl Resolver {
     pub fn new(paths: Vec<PathBuf>) -> Resolver {
-        Resolver { paths }
+        Resolver { paths, modules: BTreeMap::new() }
+    }
+
+    /// No search path, only `modules` (absolute names, `::` added when missing) and the vendored modules.
+    pub fn in_memory(modules: impl IntoIterator<Item = (String, String)>) -> Resolver {
+        let modules = modules
+            .into_iter()
+            .map(|(name, text)| (if name.starts_with("::") { name } else { format!("::{name}") }, text))
+            .collect();
+        Resolver { paths: Vec::new(), modules }
     }
 }
 
@@ -335,7 +347,14 @@ impl Program {
                 let dir = path.parent().map(Path::to_path_buf);
                 (text, Some(path.display().to_string()), dir, Keys { file: Some(path), by_name: on_search_path })
             }
-            None => match vendored(name) {
+            None => match self
+                .resolver
+                .modules
+                .get(name)
+                .filter(|_| !standard)
+                .map(String::as_str)
+                .or_else(|| vendored(name))
+            {
                 Some(text) => (text.to_string(), None, None, Keys { file: None, by_name: true }),
                 None => return Err(Error::Io(format!("{at}: no MDL module {name} on the search path"))),
             },

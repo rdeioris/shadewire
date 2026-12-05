@@ -13,6 +13,9 @@
   opacity less what transmission lets through, `1 − transmission × (1 − metalness) × luminance(tint) × (1 − F0)`, so
   clear glass reads as mostly see-through. An approximation; `contract.coverage` and `contract.transmission`
   describe it.
+- **MDL: in-memory modules.** `Resolver::in_memory` (and the `modules` member) serves imported modules by
+  absolute name from memory, after the search path and before the vendored modules, for hosts without a file system.
+- **Python: `Compiled.opacity_code`.** The opacity module, as in Rust and C.
 - **`shadewire-wasm`.** The compiler as WebAssembly (wasm-bindgen) for a page to import lazily: MaterialX, Blender
   graph or MDL text in, WGSL, the opacity module and the reflection out. About 4.0 MB, 850 KB gzipped. Not published.
 - **Distill: the tangent follows the rougher direction.** open_pbr_surface stretches an anisotropic lobe along
