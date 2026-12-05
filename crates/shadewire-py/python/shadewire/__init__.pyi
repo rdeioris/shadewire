@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import blender as blender
 from . import glsl as glsl
@@ -40,6 +40,11 @@ class Compiled:
     def language(self) -> str: ...
     @property
     def code(self) -> str: ...
+    @property
+    def opacity_code(self) -> Optional[str]:
+        """`shadewire_eval_opacity()` and `shadewire_eval_coverage()` alone, for depth, pick and shadow passes;
+        None for MDL."""
+        ...
     @property
     def reflection(self) -> Dict[str, Any]: ...
     @property

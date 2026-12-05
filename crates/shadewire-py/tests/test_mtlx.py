@@ -116,3 +116,13 @@ def test_from_ir_writes_a_document_that_reads_again():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+def test_opacity_module_and_contract():
+    ir = mtlx.to_ir(DOCUMENTS["mem://top.mtlx"], location="mem://top.mtlx", models=["surface"], resolver=MemoryResolver())
+    compiled = shadewire.wgsl.compile(ir)
+    contract = compiled.reflection["contract"]
+    assert contract["version"] == 1
+    assert contract["opacity"]["kind"] == "opaque"
+    assert "fn shadewire_eval_opacity() -> f32" in compiled.opacity_code
+    assert "shadewire_eval_surface" not in compiled.opacity_code

@@ -363,6 +363,7 @@ fn compile_mdl(py: Python<'_>, ir: &PyIr, name: &str, optimize: bool) -> PyResul
     Ok(PyCompiled {
         language: "mdl",
         code: compiled.code,
+        opacity_code: compiled.opacity_code,
         reflection: compiled.reflection,
         dag: compiled.dag,
         source: ir.source.clone(),
@@ -379,6 +380,7 @@ fn compile_mdl(py: Python<'_>, ir: &PyIr, name: &str, optimize: bool) -> PyResul
 struct PyCompiled {
     language: &'static str,
     code: String,
+    opacity_code: Option<String>,
     reflection: shadewire::Reflection,
     dag: Dag,
     source: SourceInfo,
@@ -396,6 +398,14 @@ impl PyCompiled {
     #[getter]
     fn code(&self) -> &str {
         &self.code
+    }
+
+    /// The opacity module: `shadewire_eval_opacity()` and `shadewire_eval_coverage()` alone, calling only
+    /// `reflection["contract"]["opacity_module"]["host_functions"]`, for a host's depth, pick and shadow passes.
+    /// None for MDL.
+    #[getter]
+    fn opacity_code(&self) -> Option<&str> {
+        self.opacity_code.as_deref()
     }
 
     /// Bindings, uniforms (offsets, defaults), textures, the host functions the code calls (`context`), each
@@ -455,6 +465,7 @@ fn run(
     Ok(PyCompiled {
         language,
         code: compiled.code,
+        opacity_code: compiled.opacity_code,
         reflection: compiled.reflection,
         dag: compiled.dag,
         source: ir.source.clone(),
