@@ -24,6 +24,10 @@ pub struct IrOptions {
     /// (blended to one by `base_metalness`), with `specular_ior` keeping the normal-incidence reflectance; for a host
     /// whose Fresnel takes `specular_weight` as its grazing reflectance too.
     pub distill_weighted_grazing: bool,
+    /// For a host without bit ops on integers (Blender's shader nodes): integer hashes (chains through `^`, `|`, a
+    /// run-time mask or shift) are drawn from cell noise, and noise built on them that a host noise stands in for
+    /// (vMaterials' `flake_noise`) is that noise. Random as the original, not its numbers.
+    pub hashes_as_noise: bool,
 }
 
 impl Default for IrOptions {
@@ -42,6 +46,7 @@ impl IrOptions {
             max_nodes: None,
             distill: false,
             distill_weighted_grazing: false,
+            hashes_as_noise: false,
         }
     }
 }

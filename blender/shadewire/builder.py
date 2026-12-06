@@ -698,20 +698,31 @@ class Builder:
         return op
 
     def worley(dimensions):
-        """F1 distance; vector results take F2 for the other components."""
+        """Style 0: the F1 distance, vector results F2 for the other components. Style 1: the nearest cell's random
+        value (Voronoi's color). MaterialX jitters a cell's point about its centre, `0.5 + (r - 0.5) * jitter`,
+        Blender from its corner, `r * randomness`: the coordinate moves by the difference, `0.5 - 0.5 * jitter`."""
 
         def op(self, node, args, width):
             self.approximate(node)
             coord, jitter = args[0], args[1][0]
+            style = args[2][0] if len(args) > 2 else 0.0
+            if not isinstance(style, float):
+                self.warn(f"op {node['op']} is supported only with a constant style; it reads as distances")
+                style = 0.0
+            shift = self.sub(0.5, self.mul(jitter, 0.5))
+            moved = [self.sub(c, shift) for c in coord]
 
             def voronoi(feature):
-                return self.node("ShaderNodeTexVoronoi", [("Vector", self.vector(coord)), ("Randomness", jitter)],
-                                 voronoi_dimensions=dimensions, feature=feature).outputs["Distance"]
+                return self.node("ShaderNodeTexVoronoi", [("Vector", self.vector(moved)), ("Randomness", jitter)],
+                                 voronoi_dimensions=dimensions, feature=feature)
 
-            f1 = voronoi("F1")
+            if style == 1.0:
+                color = voronoi("F1").outputs["Color"]
+                return self.split(color, width)
+            f1 = voronoi("F1").outputs["Distance"]
             if width == 1:
                 return [f1]
-            f2 = voronoi("F2")
+            f2 = voronoi("F2").outputs["Distance"]
             return [f1, f2, f2][:width]
 
         return op

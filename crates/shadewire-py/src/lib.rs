@@ -264,9 +264,11 @@ fn unreal_material_names(py: Python<'_>, text: String) -> PyResult<Vec<String>> 
 /// `arguments`, `(name, value)` pairs, replace parameter defaults before the material is evaluated (a USD `Shader`
 /// prim's `inputs:*`): a bool, an int (also an enum's value), a float, two to four floats (a vector, or three for a
 /// color), a str, or `{"texture": path, "colorspace": "sRGB" | "raw" | "auto"}`; one naming no parameter, or that
-/// does not convert to its parameter's type, is an error.
+/// does not convert to its parameter's type, is an error. `hashes_as_noise`, for a host without bit ops (Blender's
+/// shader nodes), draws integer hashes from cell noise and reads vMaterials' flake noise as Worley noise: random as
+/// the original, not its numbers.
 #[pyfunction]
-#[pyo3(name = "to_ir", signature = (text, material=None, models=None, working_colorspace=None, values_as_uniforms=true, paths=None, location=None, distill=false, arguments=None))]
+#[pyo3(name = "to_ir", signature = (text, material=None, models=None, working_colorspace=None, values_as_uniforms=true, paths=None, location=None, distill=false, arguments=None, hashes_as_noise=false))]
 #[allow(clippy::too_many_arguments)]
 fn mdl_to_ir(
     py: Python<'_>,
@@ -279,13 +281,14 @@ fn mdl_to_ir(
     location: Option<String>,
     distill: bool,
     arguments: Option<Vec<(String, Bound<'_, PyAny>)>>,
+    hashes_as_noise: bool,
 ) -> PyResult<PyIr> {
     let arguments = arguments
         .unwrap_or_default()
         .into_iter()
         .map(|(name, value)| Ok(shadewire_mdl::MdlArgument { value: mdl_arg_value(&name, &value)?, name }))
         .collect::<PyResult<Vec<_>>>()?;
-    let mut options = IrOptions { values_as_uniforms, distill, ..IrOptions::default() };
+    let mut options = IrOptions { values_as_uniforms, distill, hashes_as_noise, ..IrOptions::default() };
     if let Some(models) = models {
         options.models = models;
     }

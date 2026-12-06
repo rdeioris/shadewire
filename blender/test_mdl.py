@@ -392,8 +392,68 @@ def test_integer_math():
         check(got == (a, b), f"{engine}: integers rendered {got}, Python {(a, b)}")
 
 
+FLAKES_MODULE = """mdl 1.7;
+import ::df::*;
+import ::math::*;
+import ::state::*;
+
+struct flake_noise_value {
+    float priority;
+    int rnd_seed;
+    float4 carrier;
+};
+
+int hash(int seed, int i) { return (i ^ seed) * 1075385539; }
+
+int rnd_next(int seed) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return seed;
+}
+
+float rnd_value(int seed) { return math::abs(float(seed) * 0.00000000046566f); }
+
+flake_noise_value flake_noise(
+    float3 pos,
+    float jitter_scale = 1.0f,
+    float flake_diameter = 0.75f,
+    float flake_probability = 1.0f)
+{
+    int3 c = int3(math::floor(pos));
+    int seed = rnd_next(hash(hash(hash(0, c.x), c.y), c.z));
+    float r = rnd_value(seed);
+    return flake_noise_value(r < flake_probability ? r : 0.0f, seed, float4(0.0f));
+}
+
+export material flakes(float density = 0.5f) = let {
+    flake_noise_value v = flake_noise(state::position() * 40.0f, 0.5f, 1.0f, density * density);
+    float tint = rnd_value(rnd_next(v.rnd_seed));
+} in material(
+    surface: material_surface(
+        scattering: df::diffuse_reflection_bsdf(tint: color(v.priority > 0.001f ? tint : 0.0f))));
+"""
+
+
+def test_flakes():
+    """vMaterials' flake noise builds as Voronoi textures (the distance and the nearest cell's color), the xorshift
+    on its seed as white noise: no integer hash is left for shader nodes, which have no bit ops."""
+    path = os.path.join(scratch, "flakes.mdl")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(FLAKES_MODULE)
+    (flakes,) = imported(path)
+    nodes = flakes.node_tree.nodes
+    voronoi = [n for n in nodes if n.bl_idname == "ShaderNodeTexVoronoi"]
+    check(len(voronoi) == 2, f"flakes: {len(voronoi)} Voronoi textures, expected 2")
+    check(any(n.outputs["Color"].is_linked for n in voronoi), "flakes: no Voronoi color read")
+    check(any(n.outputs["Distance"].is_linked for n in voronoi), "flakes: no Voronoi distance read")
+    check(any(n.bl_idname == "ShaderNodeTexWhiteNoise" for n in nodes), "flakes: the seed's xorshift is no noise")
+    check(len(nodes) < 200, f"flakes: {len(nodes)} nodes")
+
+
 test_import_principled()
 test_import_lobes()
+test_flakes()
 test_integer_math()
 test_usd_import()
 tinted = test_search_paths()

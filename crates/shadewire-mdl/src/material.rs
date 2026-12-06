@@ -127,7 +127,10 @@ pub(crate) fn to_ir_here(
     let finished = finish(&mut ev, &value)?;
     let Eval { e, warnings, .. } = ev;
     let (nodes, surface) = finished;
-    let dag = e.finish_closure(nodes, &surface)?;
+    let mut dag = e.finish_closure(nodes, &surface)?;
+    if options.hashes_as_noise {
+        dag = shadewire::optimize::hashes::run(&dag);
+    }
     let version = format!("MDL {}.{}", program.modules[main].version().0, program.modules[main].version().1);
     let source = SourceInfo { source: "mdl".to_string(), mtlx_version: version };
     Ok(MaterialIr::new(dag, source, warnings))

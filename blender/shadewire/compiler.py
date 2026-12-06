@@ -77,9 +77,10 @@ class ModuleBackend:
             raise CompileError(f"{mtlx}: {e}") from e
 
     def mdl(self):
-        """The module's MDL front end; a CompileError when the installed module predates it (or `distill`)."""
+        """The module's MDL front end; a CompileError when the installed module predates it (or
+        `hashes_as_noise`)."""
         mdl = getattr(self.module, "mdl", None)
-        if mdl is None or "arguments" not in (mdl.to_ir.__text_signature__ or ""):
+        if mdl is None or "hashes_as_noise" not in (mdl.to_ir.__text_signature__ or ""):
             raise CompileError(f"the installed shadewire module {self.module.version()} cannot read MDL modules; "
                                "this extension needs its bundled module or the shadewire executable")
         return mdl
@@ -108,7 +109,8 @@ class ModuleBackend:
         mdl = self.mdl()
         try:
             ir = mdl.to_ir(self.read(path), material=material, models=models, values_as_uniforms=editable,
-                           paths=self.mdl_paths, location=path, distill=distill, arguments=list(arguments))
+                           paths=self.mdl_paths, location=path, distill=distill, arguments=list(arguments),
+                           hashes_as_noise=True)
             doc = ir.optimize().to_dict()
         except self.module.ShadewireError as e:
             raise CompileError(str(e)) from e
@@ -183,6 +185,9 @@ class ExecutableBackend:
         """`ModuleBackend.compile` through `shadewire ir`; MDL arguments through an `--mdl-args` file."""
         temporary = None
         args = ["ir", path, "--json", *self.mdl_args(path)]
+        if is_mdl(path):
+            # Shader nodes have no bit ops: MDL's integer hashes (flakes, per-tile variation) become noise.
+            args.append("--hashes-as-noise")
         if arguments:
             fd, temporary = tempfile.mkstemp(suffix=".json")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
