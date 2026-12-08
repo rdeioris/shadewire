@@ -9,6 +9,8 @@
 #include "ImageUtils.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionPinBase.h"
+#include "Materials/MaterialExpressionReroute.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionInterface.h"
 #include "Materials/MaterialInstance.h"
@@ -99,6 +101,59 @@ namespace
 
 	class FDumper
 	{
+		/** Each expression's name in the dump of the asset being written: its own, made unique where two share it (a
+		 * composite's reroute pins, which older assets name like the graph's own reroutes). */
+		TMap<const UMaterialExpression*, FString> Keys;
+
+		/** The expressions of one asset with the reroute pins of its composites, which are not in its list. */
+		static TArray<UMaterialExpression*> WithReroutePins(TConstArrayView<TObjectPtr<UMaterialExpression>> Expressions)
+		{
+			TArray<UMaterialExpression*> All;
+			for (UMaterialExpression* Expression : Expressions)
+			{
+				if (Expression)
+				{
+					All.AddUnique(Expression);
+				}
+			}
+			for (UMaterialExpression* Expression : Expressions)
+			{
+				if (const UMaterialExpressionPinBase* Pins = Cast<UMaterialExpressionPinBase>(Expression))
+				{
+					for (const FCompositeReroute& Pin : Pins->ReroutePins)
+					{
+						if (Pin.Expression)
+						{
+							All.AddUnique(Pin.Expression.Get());
+						}
+					}
+				}
+			}
+			return All;
+		}
+
+		void NameExpressions(TConstArrayView<TObjectPtr<UMaterialExpression>> Expressions)
+		{
+			Keys.Reset();
+			TSet<FString> Used;
+			for (const UMaterialExpression* Expression : WithReroutePins(Expressions))
+			{
+				FString Key = Expression->GetName();
+				for (int32 Copy = 2; Used.Contains(Key); ++Copy)
+				{
+					Key = FString::Printf(TEXT("%s#%d"), *Expression->GetName(), Copy);
+				}
+				Used.Add(Key);
+				Keys.Add(Expression, Key);
+			}
+		}
+
+		FString ExpressionKey(const UMaterialExpression* Expression) const
+		{
+			const FString* Key = Keys.Find(Expression);
+			return Key ? *Key : Expression->GetName();
+		}
+
 	public:
 		explicit FDumper(const FShadewireDumpOptions& InOptions) : Options(InOptions) {}
 
@@ -207,6 +262,7 @@ namespace
 
 		void WriteMaterial(UMaterial* Material)
 		{
+			NameExpressions(Material->GetExpressions());
 			J.BeginObject();
 			WriteHeader(Material);
 			J.Key(TEXT("parent"));
@@ -357,6 +413,7 @@ namespace
 			J.Key(TEXT("expressions"));
 			if (UMaterialFunction* Function = Cast<UMaterialFunction>(Interface))
 			{
+				NameExpressions(Function->GetExpressions());
 				WriteExpressions(Function->GetExpressions());
 			}
 			else
@@ -374,7 +431,7 @@ namespace
 			if (Input.Expression)
 			{
 				J.BeginArray(true);
-				J.String(Input.Expression->GetName());
+				J.String(ExpressionKey(Input.Expression));
 				J.Int(Input.OutputIndex);
 				J.EndArray();
 			}
@@ -388,13 +445,11 @@ namespace
 
 		void WriteExpressions(TConstArrayView<TObjectPtr<UMaterialExpression>> Expressions)
 		{
+			// A composite's inputs and outputs are the links of its reroute pins, which are not in the graph's list.
 			J.BeginArray();
-			for (UMaterialExpression* Expression : Expressions)
+			for (UMaterialExpression* Expression : WithReroutePins(Expressions))
 			{
-				if (Expression)
-				{
-					WriteExpression(Expression);
-				}
+				WriteExpression(Expression);
 			}
 			J.EndArray();
 		}
@@ -403,7 +458,7 @@ namespace
 		{
 			J.BeginObject();
 			J.Key(TEXT("name"));
-			J.String(Expression->GetName());
+			J.String(ExpressionKey(Expression));
 			J.Key(TEXT("class"));
 			J.String(Expression->GetClass()->GetName());
 
@@ -580,7 +635,7 @@ namespace
 			}
 			if (UMaterialExpression* Expression = Cast<UMaterialExpression>(Object))
 			{
-				J.String(Expression->GetName());
+				J.String(ExpressionKey(Expression));
 				return;
 			}
 			if (UMaterialFunctionInterface* Function = Cast<UMaterialFunctionInterface>(Object))
