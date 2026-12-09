@@ -168,10 +168,9 @@ pub fn break_attributes(l: &mut Lowerer, f: usize, x: &Expression, out: usize) -
     let name = x.outputs.get(out).map(|o| o.name.clone()).unwrap_or_default();
     let pin = attribute_pin(&name);
     let default = ATTRIBUTE_DEFAULTS.iter().find(|(n, _)| *n == pin).map(|(_, v)| v.clone());
-    let width = default.as_ref().map_or_else(
-        || x.outputs.get(out).and_then(|o| o.mask).map_or(1, |m| m.iter().map(|&c| c as usize).sum::<usize>().max(1)),
-        |d| d.ty().component_count(),
-    );
+    // (an output can have more components than the pin reads: Refraction's has two)
+    let masked = x.outputs.get(out).and_then(|o| o.mask).map_or(1, |m| m.iter().map(|&c| c as usize).sum::<usize>());
+    let width = default.as_ref().map_or(1, |d| d.ty().component_count()).max(masked);
     // the material being lowered, for the resolver's warnings: the base material (frame 0's expressions)
     let doc = l.doc;
     let material = doc

@@ -15,6 +15,7 @@ public class ShadewireEditor : ModuleRules
 			"UnrealEd",
 			"AssetRegistry",
 			"ImageCore",
+			"TextureCompressor",
 			"Projects",
 			"Slate",
 			"SlateCore",

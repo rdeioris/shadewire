@@ -2,9 +2,11 @@
 
 #include "ShadewireJson.h"
 
+#include "LandscapeComponent.h"
 #include "LandscapeInfo.h"
 #include "LandscapeLayerInfoObject.h"
 #include "LandscapeProxy.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
@@ -64,6 +66,41 @@ bool UShadewireLandscapeLibrary::ExportLandscapeLayers(ALandscapeProxy* Landscap
 	Json.BeginArray(true);
 	Json.Int(Extent.Width() + 1);
 	Json.Int(Extent.Height() + 1);
+	Json.EndArray();
+
+	// The components whose material is not the landscape's: per material, their first vertices.
+	UMaterialInterface* Base = Landscape->GetLandscapeMaterial();
+	TMap<UMaterialInterface*, TArray<FIntPoint>> Overrides;
+	for (const auto& Pair : Info->XYtoComponentMap)
+	{
+		UMaterialInterface* Material = Pair.Value ? Pair.Value->GetLandscapeMaterial() : nullptr;
+		if (Material && Material != Base)
+		{
+			Overrides.FindOrAdd(Material).Add(Pair.Value->GetSectionBase());
+		}
+	}
+	Json.Key(TEXT("component_quads"));
+	Json.Int(Info->ComponentSizeQuads);
+	Json.Key(TEXT("overrides"));
+	Json.BeginArray();
+	for (auto& Pair : Overrides)
+	{
+		Pair.Value.Sort([](const FIntPoint& A, const FIntPoint& B) { return A.Y != B.Y ? A.Y < B.Y : A.X < B.X; });
+		Json.BeginObject();
+		Json.Key(TEXT("material"));
+		Json.String(Pair.Key->GetName());
+		Json.Key(TEXT("components"));
+		Json.BeginArray(true);
+		for (const FIntPoint& Point : Pair.Value)
+		{
+			Json.BeginArray(true);
+			Json.Int(Point.X);
+			Json.Int(Point.Y);
+			Json.EndArray();
+		}
+		Json.EndArray();
+		Json.EndObject();
+	}
 	Json.EndArray();
 
 	Json.Key(TEXT("layers"));

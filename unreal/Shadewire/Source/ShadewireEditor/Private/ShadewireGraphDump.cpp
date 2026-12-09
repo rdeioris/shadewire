@@ -18,6 +18,7 @@
 #include "Misc/EngineVersion.h"
 #include "Misc/Paths.h"
 #include "RenderUtils.h"
+#include "TextureCompressorModule.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -724,6 +725,38 @@ namespace
 			J.EndObject();
 		}
 
+		/** The texture's color adjustments (brightness, saturation, curves...) applied to its source, as Unreal
+		 *  applies them when it builds the texture: what a material samples has them. */
+		static void ApplyAdjustments(UTexture* Texture, FImage& Image)
+		{
+			FTextureBuildSettings Settings;
+			Settings.ColorAdjustment.AdjustBrightness = Texture->AdjustBrightness;
+			Settings.ColorAdjustment.AdjustBrightnessCurve = Texture->AdjustBrightnessCurve;
+			Settings.ColorAdjustment.AdjustVibrance = Texture->AdjustVibrance;
+			Settings.ColorAdjustment.AdjustSaturation = Texture->AdjustSaturation;
+			Settings.ColorAdjustment.AdjustRGBCurve = Texture->AdjustRGBCurve;
+			Settings.ColorAdjustment.AdjustHue = Texture->AdjustHue;
+			Settings.ColorAdjustment.AdjustMinAlpha = Texture->AdjustMinAlpha;
+			Settings.ColorAdjustment.AdjustMaxAlpha = Texture->AdjustMaxAlpha;
+			const FColorAdjustmentParameters Default;
+			const FColorAdjustmentParameters& A = Settings.ColorAdjustment;
+			if (A.AdjustBrightness == Default.AdjustBrightness && A.AdjustBrightnessCurve == Default.AdjustBrightnessCurve
+				&& A.AdjustVibrance == Default.AdjustVibrance && A.AdjustSaturation == Default.AdjustSaturation
+				&& A.AdjustRGBCurve == Default.AdjustRGBCurve && A.AdjustHue == Default.AdjustHue
+				&& A.AdjustMinAlpha == Default.AdjustMinAlpha && A.AdjustMaxAlpha == Default.AdjustMaxAlpha)
+			{
+				return;
+			}
+			Settings.bHDRSource = ERawImageFormat::IsHDR(Image.Format);
+			Settings.bUseNewMipFilter = Texture->bUseNewMipFilter;	// also picks the version of the adjustments
+			FImage Linear;
+			Image.CopyTo(Linear, ERawImageFormat::RGBA32F, EGammaSpace::Linear);
+			ITextureCompressorModule::AdjustImageColors(Linear, Settings);
+			const ERawImageFormat::Type SourceFormat = Image.Format;
+			const EGammaSpace Gamma = Image.GammaSpace;
+			Linear.CopyTo(Image, SourceFormat, Gamma);
+		}
+
 		/** The texture's source written to a file under the textures folder, by its path relative to the document;
 		 *  empty when no folder is set or the source cannot be written. */
 		FString WriteTextureFile(UTexture* Texture)
@@ -743,6 +776,7 @@ namespace
 				Warn(FString::Printf(TEXT("%s: the source could not be read"), *Texture->GetPathName()));
 				return FString();
 			}
+			ApplyAdjustments(Texture, Image);
 			const TCHAR* Extension = ERawImageFormat::IsHDR(Image.Format) ? TEXT("exr") : TEXT("png");
 			const FString Base = FPaths::MakeValidFileName(Texture->GetName());
 			FString File = FString::Printf(TEXT("%s.%s"), *Base, Extension);
