@@ -31,6 +31,9 @@ public class ShadewireEditor : ModuleRules
 			"USDExporter",
 			"MaterialBaking",
 			"RHI",
+			// Landscape layer export: the paint layers a landscape material reads.
+			"Landscape",
+			"LandscapeEditor",
 		});
 		UnrealBuildTool.Rules.UnrealUSDWrapper.CheckAndSetupUsdSdk(Target, this);
 	}
