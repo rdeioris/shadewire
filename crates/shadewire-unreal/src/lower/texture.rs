@@ -164,10 +164,12 @@ pub fn sample(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeId, Error
     ];
     let rgba = l.op("image", Type::Color4, &inputs, &o)?;
     let rgba = l.cast(rgba, 4, &o)?;
-    let id = if sampler == "SAMPLERTYPE_Normal" {
+    // A normal map is unpacked whatever the sampler type, like an sRGB texture decoded: a material function samples
+    // the texture objects it is given with a Color sampler, and Unreal picks the sampler type from the texture.
+    let normal_map = texture.as_ref().is_some_and(|t| t.compression == "TC_Normalmap");
+    let id = if sampler == "SAMPLERTYPE_Normal" || normal_map {
         let flip_green = texture.as_ref().is_some_and(|t| t.flip_green);
-        let two_channel = texture.as_ref().is_some_and(|t| t.compression == "TC_Normalmap");
-        decode_normal(l, rgba, flip_green, two_channel, &o)?
+        decode_normal(l, rgba, flip_green, normal_map, &o)?
     } else {
         rgba
     };
