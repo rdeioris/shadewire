@@ -60,7 +60,7 @@ pub fn table_items(dag: &Dag) -> Vec<Item> {
         .collect()
 }
 
-/// One `let` per live node, in node order. Live uniforms are numbered in node order, exactly as reflection lists
+/// One `let` per live node, in node order but for what weights of zero skip (`gates`). Live uniforms are numbered in node order, exactly as reflection lists
 /// them.
 pub fn node_lets(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Vec<Stmt> {
     let members = UniformNames::new(reflection);
@@ -89,7 +89,7 @@ fn lets(
 ) -> Vec<Stmt> {
     let live = live_nodes(dag);
     let carried = if options.host_derivatives { cone(dag, &live) } else { vec![false; dag.nodes.len()] };
-    let mut lines = Vec::new();
+    let mut nodes = vec![Vec::new(); dag.nodes.len()];
     for (i, n) in dag.nodes.iter().enumerate() {
         if !live[i] {
             continue;
@@ -134,6 +134,7 @@ fn lets(
             NodeKind::Lookup { table, index } => lookup(dag, *table, node(*index, Ty::of(dag.node(*index).ty))),
             NodeKind::Const(_) | NodeKind::Op { .. } => pure(dag, id),
         };
+        let lines = &mut nodes[i];
         lines.push(Stmt::Let { name: format!("n{i}"), ty: ty.clone(), value: Some(value), mutable: false });
         if carried[i] {
             for axis in [Axis::X, Axis::Y] {
@@ -147,7 +148,12 @@ fn lets(
             }
         }
     }
-    lines
+    // A sample with implicit derivatives may not be branched around.
+    if options.host_derivatives || !options.implicit_derivatives {
+        super::gates::gated(dag, &live, &carried, nodes)
+    } else {
+        nodes.into_iter().flatten().collect()
+    }
 }
 
 /// Geomprops call the function reflection gave them (sanitised and unique); every other read calls

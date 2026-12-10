@@ -4,6 +4,7 @@
 
 pub mod closure;
 pub mod derivative;
+mod gates;
 pub mod nodes;
 pub mod ops;
 pub mod values;

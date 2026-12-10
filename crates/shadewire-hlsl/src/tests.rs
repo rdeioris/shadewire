@@ -182,3 +182,46 @@ fn explicit_bindings_only_change_the_printed_registers() {
     assert_eq!(format!("{:?}", a.reflection), format!("{:?}", b.reflection));
     assert!(CompileOptions::default().explicit_bindings);
 }
+
+#[test]
+fn a_zero_layer_weight_skips_its_samples() {
+    use shadewire::shader::fixtures::add;
+    use shadewire::*;
+    // Two layers, each a texture times its weight, and a texture both use: only that one is always sampled.
+    let mut dag = Dag::new("open_pbr_surface");
+    let uv = add(&mut dag, NodeKind::Context(ContextRead::TexCoord { index: 0, ty: Type::Vector2 }), Type::Vector2);
+    let sampled = |dag: &mut Dag, file: &str| {
+        let texture = dag.add_texture(TextureDesc {
+            file: file.into(),
+            colorspace: None,
+            address_u: AddressMode::Periodic,
+            address_v: AddressMode::Periodic,
+            filter: FilterMode::Linear,
+        });
+        add(dag, NodeKind::Sample { texture, uv, default: Value::Color3([0.0; 3]), grad: None }, Type::Color3)
+    };
+    let shared = sampled(&mut dag, "shared.png");
+    let mut layers = Vec::new();
+    for name in ["a", "b"] {
+        let read = ContextRead::GeomProp { name: name.into(), ty: Type::Float };
+        let weight = add(&mut dag, NodeKind::Context(read), Type::Float);
+        let splat = add(&mut dag, NodeKind::Op { op: Op::Convert, args: vec![weight] }, Type::Color3);
+        let own = sampled(&mut dag, &format!("{name}.png"));
+        let mixed = add(&mut dag, NodeKind::Op { op: Op::Add, args: vec![own, shared] }, Type::Color3);
+        layers.push(add(&mut dag, NodeKind::Op { op: Op::Multiply, args: vec![mixed, splat] }, Type::Color3));
+    }
+    let sum = add(&mut dag, NodeKind::Op { op: Op::Add, args: layers }, Type::Color3);
+    dag.surface.fields.push(SurfaceField { name: "base_color".into(), ty: Type::Color3, node: sum });
+
+    let gated = compile_fixture(&dag, &sandtable_options(false, true));
+    let body = &gated.code[gated.code.find("shadewire_eval_surface() {").unwrap()..];
+    let body = &body[..body.find("\n}").unwrap()];
+    assert_eq!(body.matches("!= 0.0) {").count(), 2, "{body}");
+    let first = body.find("if (").unwrap();
+    assert_eq!(body[..first].matches("SampleGrad(").count(), 1, "{body}");
+    assert_eq!(body.matches("SampleGrad(").count(), 3, "{body}");
+    assert_validated("gates", crate::validate::check_with_compute("gates", &gated.code, &gated.reflection));
+    // Implicit derivatives do not survive a branch.
+    let plain = compile_fixture(&dag, &sandtable_options(true, false));
+    assert!(!plain.code.contains("!= 0.0) {"), "{}", plain.code);
+}
