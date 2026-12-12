@@ -21,3 +21,12 @@ pub fn to_ir(text: &str, material: Option<&str>, options: &IrOptions) -> Result<
     let material = document::pick_material(&doc, material)?;
     lower::lower(&doc, material, options)
 }
+
+/// [`to_ir`], with the material's ambient occlusion as one more surface field, `occlusion` (a float): the
+/// AmbientOcclusion pin clamped to 0..1, as Unreal reads it. For a host that darkens its ambient light by it; a
+/// material whose pin is unlinked comes out as from [`to_ir`], without the field.
+pub fn to_ir_with_occlusion(text: &str, material: Option<&str>, options: &IrOptions) -> Result<MaterialIr, Error> {
+    let doc = document::parse(text)?;
+    let material = document::pick_material(&doc, material)?;
+    lower::lower_with_occlusion(&doc, material, options)
+}

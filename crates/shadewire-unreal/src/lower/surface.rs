@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use shadewire::{ContextRead, Dag, Error, NodeId, Space, Type, Value};
+use shadewire::{ContextRead, Dag, Error, NodeId, Space, SurfaceField, Type, Value};
 use shadewire_nodes::Arg;
 
 use super::params::{function_input_position, static_switch_value};
@@ -595,15 +595,17 @@ pub(super) fn direction(l: &mut Lowerer, v: NodeId, tangent_space: bool, origin:
     }
 }
 
-/// The dag finished with `base`'s surface, and the lowering's warnings.
-pub fn finish(mut l: Lowerer, base: &Material) -> Result<(Dag, Vec<String>), Error> {
+/// The dag finished with `base`'s surface, and the lowering's warnings; with `occlusion`, a linked AmbientOcclusion
+/// pin (clamped to 0..1) is one more field of an `open_pbr_surface`, `occlusion`.
+pub fn finish(mut l: Lowerer, base: &Material, occlusion: bool) -> Result<(Dag, Vec<String>), Error> {
     let p = pins(&mut l, base)?;
     let settings = l.params.settings.clone();
     if settings.domain != "MD_Surface" {
         warn(&mut l, base, format!("domain {} read as a surface", settings.domain));
     }
+    let occlusion = occlusion && p.linked("AmbientOcclusion") && p.front.is_none();
     for pin in IGNORED {
-        if p.linked(pin) {
+        if p.linked(pin) && !(occlusion && pin == "AmbientOcclusion") {
             warn(&mut l, base, format!("{pin} ignored"));
         }
     }
@@ -704,9 +706,20 @@ pub fn finish(mut l: Lowerer, base: &Material) -> Result<(Dag, Vec<String>), Err
         }
         other => warn(&mut l, base, format!("{other} read as MSM_DefaultLit")),
     }
+    let occlusion = match occlusion {
+        true => {
+            let ao = p.float(&mut l, "AmbientOcclusion", 1.0)?;
+            Some(super::math::clamp01(&mut l, ao, &origin("AmbientOcclusion"))?)
+        }
+        false => None,
+    };
     let fields: Vec<(&str, Arg)> = fields.iter().map(|(n, a)| (n.as_str(), a.clone())).collect();
     let Lowerer { e, warnings, .. } = l;
-    Ok((e.finish_model("open_pbr_surface", &fields, &base.name)?, warnings))
+    let mut dag = e.finish_model("open_pbr_surface", &fields, &base.name)?;
+    if let Some(node) = occlusion {
+        dag.surface.fields.push(SurfaceField { name: "occlusion".to_string(), ty: Type::Float, node });
+    }
+    Ok((dag, warnings))
 }
 
 /// The opacity the blend mode makes of the pins: Opacity for translucency, OpacityMask against the clip value for
