@@ -9,8 +9,8 @@ pub struct ParseValueError {
 }
 
 impl Value {
-    /// Reads a MaterialX value string: comma-separated components, spaces allowed.
-    /// Every component must be finite.
+    /// Reads a MaterialX value string. Components are separated by commas, spaces or both, as upstream's
+    /// `fromValueString` splits on `ARRAY_VALID_SEPARATORS` (", "). Every component must be finite.
     pub fn parse(ty: Type, text: &str) -> Result<Value, ParseValueError> {
         let error = || ParseValueError { ty, text: text.to_string() };
         match ty {
@@ -22,7 +22,7 @@ impl Value {
             Type::Integer => text.trim().parse::<i32>().map(Value::Integer).map_err(|_| error()),
             _ => {
                 let mut floats = Vec::new();
-                for part in text.split(',') {
+                for part in text.split([',', ' ']).filter(|p| !p.is_empty()) {
                     let value = part.trim().parse::<f32>().map_err(|_| error())?;
                     // NaN, infinities and values past f32's range (which read as infinity) are refused.
                     if !value.is_finite() {
@@ -50,6 +50,13 @@ mod tests {
         assert_eq!(Value::parse(Type::Integer, "3").unwrap(), Value::Integer(3));
         assert_eq!(Value::parse(Type::Boolean, "true").unwrap(), Value::Boolean(true));
         assert_eq!(Value::parse(Type::Vector2, "1,2").unwrap(), Value::Vector2([1.0, 2.0]));
+    }
+
+    #[test]
+    fn spaces_separate_components_as_upstream() {
+        assert_eq!(Value::parse(Type::Vector2, "0.1 0.1").unwrap(), Value::Vector2([0.1, 0.1]));
+        assert_eq!(Value::parse(Type::Color3, " 0, 0.5 , 1 ").unwrap(), Value::Color3([0.0, 0.5, 1.0]));
+        assert!(Value::parse(Type::Vector2, "0.1 0.1 0.1").is_err());
     }
 
     #[test]

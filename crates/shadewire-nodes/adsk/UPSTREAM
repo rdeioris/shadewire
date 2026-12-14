@@ -1,0 +1,4 @@
+repository: https://github.com/autodesk-forks/MaterialX
+tag: v1.39.5.20260603.dev_adsk (the MaterialX Autodesk Aurora builds with)
+commit: 0f42d3c0ef80d2a06ed4e9f6570ab9c45e5b2e2b
+copied: LICENSE contrib/adsk/libraries/adsklib/{adsklib_defs,adsklib_ng}.mtlx, as libraries/adsklib

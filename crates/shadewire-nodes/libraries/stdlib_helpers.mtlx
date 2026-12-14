@@ -546,4 +546,106 @@
     <output name="out" type="color4" nodename="result" />
   </nodegraph>
 
+  <!--
+    mx_heighttonormal_vector3: a tangent-space normal from the screen-space gradients of the height and the texture
+    coordinates. Derivatives are the IR's shadewire_dpdx / shadewire_dpdy, which a host without screen derivatives
+    (a ray tracer) supplies itself.
+  -->
+  <nodegraph name="NG_shadewire_heighttonormal_vector3" nodedef="ND_heighttonormal_vector3">
+    <shadewire_dpdx name="dhdx" type="float">
+      <input name="in" type="float" interfacename="in" />
+    </shadewire_dpdx>
+    <shadewire_dpdy name="dhdy" type="float">
+      <input name="in" type="float" interfacename="in" />
+    </shadewire_dpdy>
+    <!-- scale * SOBEL_SCALE_FACTOR (1 / 16) -->
+    <multiply name="sobel_scale" type="float">
+      <input name="in1" type="float" interfacename="scale" />
+      <input name="in2" type="float" value="0.0625" />
+    </multiply>
+    <multiply name="dhx" type="float">
+      <input name="in1" type="float" nodename="dhdx" />
+      <input name="in2" type="float" nodename="sobel_scale" />
+    </multiply>
+    <multiply name="dhy" type="float">
+      <input name="in1" type="float" nodename="dhdy" />
+      <input name="in2" type="float" nodename="sobel_scale" />
+    </multiply>
+    <shadewire_dpdx name="dtdx" type="vector2">
+      <input name="in" type="vector2" interfacename="texcoord" />
+    </shadewire_dpdx>
+    <shadewire_dpdy name="dtdy" type="vector2">
+      <input name="in" type="vector2" interfacename="texcoord" />
+    </shadewire_dpdy>
+    <extract name="dudx" type="float">
+      <input name="in" type="vector2" nodename="dtdx" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="dvdx" type="float">
+      <input name="in" type="vector2" nodename="dtdx" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <extract name="dudy" type="float">
+      <input name="in" type="vector2" nodename="dtdy" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <extract name="dvdy" type="float">
+      <input name="in" type="vector2" nodename="dtdy" />
+      <input name="index" type="integer" value="1" />
+    </extract>
+    <!-- tangent = (dUdS.x, dVdS.x, dHdS.x), bitangent = (dUdS.y, dVdS.y, dHdS.y) -->
+    <combine3 name="tangent" type="vector3">
+      <input name="in1" type="float" nodename="dudx" />
+      <input name="in2" type="float" nodename="dvdx" />
+      <input name="in3" type="float" nodename="dhx" />
+    </combine3>
+    <combine3 name="bitangent" type="vector3">
+      <input name="in1" type="float" nodename="dudy" />
+      <input name="in2" type="float" nodename="dvdy" />
+      <input name="in3" type="float" nodename="dhy" />
+    </combine3>
+    <crossproduct name="n" type="vector3">
+      <input name="in1" type="vector3" nodename="tangent" />
+      <input name="in2" type="vector3" nodename="bitangent" />
+    </crossproduct>
+    <!-- mirrored texture coordinates: n.z < 0 flips n -->
+    <extract name="nz" type="float">
+      <input name="in" type="vector3" nodename="n" />
+      <input name="index" type="integer" value="2" />
+    </extract>
+    <multiply name="flipped" type="vector3">
+      <input name="in1" type="vector3" nodename="n" />
+      <input name="in2" type="float" value="-1.0" />
+    </multiply>
+    <ifgreater name="oriented" type="vector3">
+      <input name="value1" type="float" value="0.0" />
+      <input name="value2" type="float" nodename="nz" />
+      <input name="in1" type="vector3" nodename="flipped" />
+      <input name="in2" type="vector3" nodename="n" />
+    </ifgreater>
+    <!-- invalid texture coordinates: dot(n, n) < M_FLOAT_EPS^2 gives (0, 0, 1) -->
+    <dotproduct name="length2" type="float">
+      <input name="in1" type="vector3" nodename="n" />
+      <input name="in2" type="vector3" nodename="n" />
+    </dotproduct>
+    <ifgreater name="valid" type="vector3">
+      <input name="value1" type="float" value="0.0000000000000001" />
+      <input name="value2" type="float" nodename="length2" />
+      <input name="in1" type="vector3" value="0.0, 0.0, 1.0" />
+      <input name="in2" type="vector3" nodename="oriented" />
+    </ifgreater>
+    <normalize name="unit" type="vector3">
+      <input name="in" type="vector3" nodename="valid" />
+    </normalize>
+    <multiply name="half" type="vector3">
+      <input name="in1" type="vector3" nodename="unit" />
+      <input name="in2" type="float" value="0.5" />
+    </multiply>
+    <add name="result" type="vector3">
+      <input name="in1" type="vector3" nodename="half" />
+      <input name="in2" type="float" value="0.5" />
+    </add>
+    <output name="out" type="vector3" nodename="result" />
+  </nodegraph>
+
 </materialx>

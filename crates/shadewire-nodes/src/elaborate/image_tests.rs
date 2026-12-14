@@ -46,13 +46,19 @@ fn image_samples_its_file_with_modes_and_default() {
 }
 
 #[test]
-fn image_without_a_file_is_a_bad_value() {
+fn image_without_a_file_is_its_default() {
     let d = doc(r#"<nodegraph name="g">
-          <image name="i" type="float"/>
-          <output name="out" type="float" nodename="i"/>
+          <image name="i" type="color3">
+            <input name="file" type="filename" value=""/>
+            <input name="default" type="color3" value="0.25,0.5,1"/>
+          </image>
+          <output name="out" type="color3" nodename="i"/>
         </nodegraph>"#);
-    let err = elaborate_output(&d, "g", "out").unwrap_err();
-    assert!(matches!(err, Error::BadValue { .. }), "{err:?}");
+    let dag = elaborate_output(&d, "g", "out").unwrap();
+    assert!(dag.textures.is_empty());
+    assert!(!dag.nodes.iter().any(|n| matches!(n.kind, NodeKind::Sample { .. })));
+    let out = dag.node(dag.surface.fields[0].node);
+    assert_eq!(out.kind, NodeKind::Const(Value::Color3([0.25, 0.5, 1.0])));
 }
 
 #[test]

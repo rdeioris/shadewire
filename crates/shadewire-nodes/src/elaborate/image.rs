@@ -6,9 +6,12 @@ use super::{Elaborator, Scope};
 use crate::document::{Node, NodeDef};
 
 impl<'a> Elaborator<'a> {
-    /// `file` (required), `default`, `texcoord`, address and filter modes, and
+    /// `file`, `default`, `texcoord`, address and filter modes, and
     /// `uvtiling`/`uvoffset` when the nodedef has them. `layer` and the frame
     /// inputs are ignored. The result is converted from the file's colorspace.
+    /// An image with no file is its `default`, as the specification has an image
+    /// whose file cannot be read return it (Autodesk's documents leave unused
+    /// bitmaps empty).
     pub fn elaborate_image(
         &mut self,
         scope: &Scope<'a>,
@@ -17,6 +20,9 @@ impl<'a> Elaborator<'a> {
         ty: Type,
         at: &Location,
     ) -> Result<NodeId, Error> {
+        if self.text_input(scope, node, nd, "file")?.is_none_or(|file| file.text.is_empty()) {
+            return self.input_value(scope, node, nd, "default");
+        }
         let (texture, colorspace) = self.image_texture(scope, node, nd, at)?;
         let default = self.constant_input(scope, node, nd, "default", at)?;
         let uv = self.image_uv(scope, node, nd, at)?;

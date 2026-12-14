@@ -1,6 +1,6 @@
 # shadewire-mtlx
 
-The MaterialX front end of [Shadewire](https://github.com/rdeioris/shadewire): reads MaterialX 1.38 and 1.39 documents (includes, nodegraphs,
+The MaterialX front end of [Shadewire](https://github.com/rdeioris/shadewire): reads MaterialX 1.37, 1.38 and 1.39 documents (includes, nodegraphs,
 nodedefs, colorspaces, upgrades) and lowers a material to Shadewire's IR, for one of the shading models a host
 accepts: `standard_surface`, `open_pbr_surface`, `gltf_pbr`, `surface_unlit`, or `surface` (the material as a closure
 tree of MaterialX's lobes, raw BSDF graphs included).
@@ -39,5 +39,6 @@ folds, so an optimized dag writes as leaf ops. Texture paths are written as the 
 source document; a host writing the document elsewhere rewrites them (the IR's `TextureDesc.file`).
 
 The standard libraries ship in `shadewire-nodes` (`crates/shadewire-nodes/materialx`, Apache-2.0: see its
-`materialx/LICENSE` and NOTICE); this crate's `upgrade` module ports the upstream 1.38 to 1.39 upgrade rules
-(Apache-2.0, see NOTICE).
+`materialx/LICENSE` and NOTICE); this crate's `upgrade` module ports the upstream 1.37 to 1.38 rules (on the element
+tree: 1.37 `material`/`shaderref`/`bindinput` become a shader node and a `surfacematerial`, `parameter` an `input`) and
+the 1.38 to 1.39 ones (Apache-2.0, see NOTICE).

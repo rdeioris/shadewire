@@ -16,6 +16,12 @@ Copyright Contributors to the MaterialX Project, licensed under the Apache Licen
 - crates/shadewire-nodes/src/elaborate/ramp.rs: lowering of libraries/stdlib/genglsl/mx_ramplr_*.glsl and
   mx_ramptb_*.glsl
 
+This product includes files from Autodesk's fork of MaterialX (https://github.com/autodesk-forks/MaterialX),
+Copyright Contributors to the MaterialX Project, licensed under the Apache License 2.0
+(crates/shadewire-nodes/adsk/LICENSE):
+- crates/shadewire-nodes/adsk/libraries/adsklib/*.mtlx: contrib/adsk/libraries/adsklib/adsklib_defs.mtlx and
+  adsklib_ng.mtlx from tag v1.39.5.20260603.dev_adsk (see crates/shadewire-nodes/adsk/UPSTREAM)
+
 crates/shadewire/src/ops/noise/*.rs and crates/shadewire/src/shader/lib/noise_*.wgsl derive from
 the Open Shading Language noise library (github.com/imageworks/OpenShadingLanguage,
 src/include/OSL/oslnoise.h) by way of MaterialX genglsl/lib/mx_noise.glsl, and

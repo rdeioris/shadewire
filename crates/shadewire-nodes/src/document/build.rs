@@ -22,15 +22,29 @@ pub fn build(root: &Element, file: Option<&str>) -> Result<Document, Error> {
     let inherit = Inherit::default().enter(root);
     for child in &root.children {
         let doc = builder.document_mut();
+        let namespace = child.attr("namespace").or(root.attr("namespace")).unwrap_or("");
         match child.category.as_str() {
-            "nodedef" => doc.nodedefs.push(build_nodedef(child, &inherit)),
-            "nodegraph" => builder.push_nodegraph(build_nodegraph(child, &inherit)).map(|_| ())?,
+            "nodedef" => {
+                let mut nodedef = build_nodedef(child, &inherit);
+                nodedef.name = qualify(namespace, &nodedef.name);
+                nodedef.node = qualify(namespace, &nodedef.node);
+                nodedef.inherits = nodedef.inherits.map(|n| qualify(namespace, &n));
+                doc.nodedefs.push(nodedef)
+            }
+            "nodegraph" => {
+                let mut graph = build_nodegraph(child, &inherit);
+                if graph.nodedef.is_some() {
+                    graph.name = qualify(namespace, &graph.name);
+                }
+                graph.nodedef = graph.nodedef.map(|n| qualify(namespace, &n));
+                builder.push_nodegraph(graph).map(|_| ())?
+            }
             "output" => builder.push_output(None, build_output(child))?,
             "unitdef" => doc.unitdefs.push(build_unitdef(child, file)?),
             "geompropdef" => doc.geompropdefs.push(build_geompropdef(child)),
             "implementation" => {
                 if let (Some(nodedef), Some(graph)) = (child.attr("nodedef"), child.attr("nodegraph")) {
-                    doc.graph_implementations.push((nodedef.to_string(), graph.to_string()));
+                    doc.graph_implementations.push((qualify(namespace, nodedef), qualify(namespace, graph)));
                 }
             }
             "unittypedef" | "typedef" | "look" | "token" | "materialassign" | "variantset" | "variantassign"
@@ -41,10 +55,40 @@ pub fn build(root: &Element, file: Option<&str>) -> Result<Document, Error> {
     Ok(builder.into_document())
 }
 
+/// `name` in `namespace`, as upstream's `Element::getQualifiedName`: a nodedef, its node and a definition graph
+/// declared in a namespace (`namespace="adsk"` on the element or the document) are named `adsk:...`, which is how
+/// documents call them (`<adsk:metal>`). A name already qualified, or no namespace, is kept.
+fn qualify(namespace: &str, name: &str) -> String {
+    if namespace.is_empty() || name.is_empty() || name.contains(':') {
+        name.to_string()
+    } else {
+        format!("{namespace}:{name}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::build;
     use crate::parse::parse_str;
+
+    #[test]
+    fn namespaced_definitions_are_qualified() {
+        let text = r#"<materialx version="1.38">
+          <nodedef name="ND_m" node="metal" namespace="adsk"><output name="out" type="surfaceshader"/></nodedef>
+          <nodegraph name="NG_m" nodedef="ND_m" namespace="adsk"/>
+          <nodegraph name="user" namespace="adsk"/>
+          <implementation name="IM_m" nodedef="ND_m" nodegraph="NG_m" namespace="adsk"/>
+          <nodedef name="ND_plain" node="plain"><output name="out" type="float"/></nodedef></materialx>"#;
+        let doc = build(&parse_str(text, None).unwrap(), None).unwrap();
+        assert_eq!((doc.nodedefs[0].name.as_str(), doc.nodedefs[0].node.as_str()), ("adsk:ND_m", "adsk:metal"));
+        assert_eq!(
+            (doc.nodegraphs[0].name.as_str(), doc.nodegraphs[0].nodedef.as_deref()),
+            ("adsk:NG_m", Some("adsk:ND_m"))
+        );
+        assert_eq!(doc.nodegraphs[1].name, "user");
+        assert_eq!(doc.graph_implementations, [("adsk:ND_m".to_string(), "adsk:NG_m".to_string())]);
+        assert_eq!(doc.nodedefs[1].node, "plain");
+    }
 
     #[test]
     fn inherits_fileprefix_and_colorspace() {

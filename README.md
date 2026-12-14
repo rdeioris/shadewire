@@ -8,7 +8,7 @@
 # Shadewire
 
 Shadewire is a compiler for material graphs. A **front end** reads a material description
-(MaterialX 1.38 and 1.39, Blender material graphs, NVIDIA MDL modules) into Shadewire's IR, a typed DAG that computes the material's surface; a
+(MaterialX 1.37 to 1.39, Autodesk's `adsk` nodes included, Blender material graphs, NVIDIA MDL modules) into Shadewire's IR, a typed DAG that computes the material's surface; a
 **back end** prints the IR as shader code in the language a renderer speaks: WGSL, GLSL, GLSL ES, HLSL, Metal,
 a complete Godot 4 shader, or an MDL module. With the code comes reflection that says what the host must bind: the uniform
 block and its offsets, the textures and their colorspaces, and whether each surface parameter is a constant,
@@ -55,7 +55,7 @@ caller (your code, the CLI, the C API) composes them.
 |---|---|---|
 | `shadewire` | core: the IR, optimizer, CPU interpreter, reflection, errors; the shader tree every back end prints (`shader`: the material's code, the support libraries, the shared printing) | — |
 | `shadewire-nodes` | the node library: MaterialX's standard nodes and Shadewire's own, resolved and instantiated into the IR; what every front end lowers through (`Elaborator`, `instantiate`, `finish_model`, `finish_closure`) | `shadewire` |
-| `shadewire-mtlx` | front end: MaterialX 1.38/1.39 documents → IR (`to_ir`) | `shadewire`, `shadewire-nodes` |
+| `shadewire-mtlx` | front end: MaterialX 1.37 to 1.39 documents → IR (`to_ir`) | `shadewire`, `shadewire-nodes` |
 | `shadewire-blender` | front end: the Blender extension's material graph JSON → IR (`to_ir`) | `shadewire`, `shadewire-nodes`, `serde_json` |
 | `shadewire-unreal` | front end: the Unreal plugin's material graph JSON → IR (`to_ir`) | `shadewire`, `shadewire-nodes`, `serde_json` |
 | `shadewire-mdl` | front end and back end: NVIDIA MDL modules → IR (`to_ir`, a compile-time evaluator of the module) and IR → a self-contained MDL 1.7 module (`compile`) | `shadewire`, `shadewire-nodes`, `pest` |
@@ -144,7 +144,7 @@ shadewire compile material.mtlx --lang mdl -o material.mdl   # a self-contained 
 - Every command reads a Blender material graph (the JSON the Blender extension's File > Export > Material Graph writes) wherever it reads a `.mtlx`: a `.json` file is one, `--format mtlx|blender|mdl` overrides the extension. What the Blender front end dropped or approximated prints to stderr, one line per node.
 - Every command reads an NVIDIA MDL module (`.mdl`) the same way. An MDL material is a closure tree, so it needs `--lobes` (or `--model surface`); `--mdl-path DIR` (repeatable) is the MDL search path `import` looks in, after which the standard modules, `::base` and `::nvidia::core_definitions` are built in. `--mdl-args FILE` replaces parameter defaults with arguments, a JSON list of `{"name": ..., "value": ...}` (a bool, an integer, a float, an array of 2 to 4 numbers, a string, or `{"texture": path, "colorspace": "sRGB"}`), as a USD shader's inputs give them. What the MDL front end dropped or approximated prints to stderr.
 
-- `shadewire mtlx` writes the material back as MaterialX: includes resolved, 1.38 upgraded, library nodes kept as nodes. `--inline` expands library nodes; `--optimize` folds constants first and writes leaf ops (the optimizer drops the compounds); `--constants` bakes authored values in as constants.
+- `shadewire mtlx` writes the material back as MaterialX: includes resolved, 1.37 and 1.38 upgraded, library nodes kept as nodes. `--inline` expands library nodes; `--optimize` folds constants first and writes leaf ops (the optimizer drops the compounds); `--constants` bakes authored values in as constants.
 - `--material NAME` picks the material when the document has several.
 - `--model MODEL` (repeatable) names the surface models the host accepts: an accepted model comes out as its struct, filled by `shadewire_eval_surface()`, for the host to light. By default `open_pbr_surface`, `standard_surface`, `gltf_pbr` and `surface_unlit`. A material of another model is an error, not a translation, unless `surface` is accepted: then it opens into its closure tree.
 - `--lobes` accepts only `surface` and `surface_unlit`, so every material opens into its closure tree and the shader brings MaterialX's reference lobes to light it (`shadewire_eval_bsdf` and the rest), on every back end. It cannot be combined with `--model`; `ir` takes it too.

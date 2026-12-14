@@ -7,6 +7,7 @@ use include_dir::{Dir, include_dir};
 use crate::document::Document;
 use crate::document::build::build;
 use crate::document::flatten::flatten_inheritance;
+use crate::element::Element;
 use crate::parse::parse_str;
 
 static LIBRARIES: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/materialx/libraries");
@@ -14,6 +15,10 @@ static LIBRARIES: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/materialx/lib
 /// Shadewire's graphs for library nodedefs upstream implements only per language, and the nodedefs the
 /// specification describes that upstream does not ship; named `shadewire/...`.
 static OWN_LIBRARIES: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/libraries");
+
+/// Autodesk's node library (`adsk:bitmap`, the Prism shaders `adsk:metal`, `adsk:opaque`, ...), from the MaterialX
+/// fork Autodesk's renderers build with: nodedefs and definition graphs in the `adsk` namespace, named `adsk/...`.
+static ADSK_LIBRARIES: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/adsk/libraries");
 
 pub struct Library {
     pub documents: Vec<Document>,
@@ -46,13 +51,20 @@ fn load() -> Library {
     let mut own = Vec::new();
     collect(&OWN_LIBRARIES, &mut own);
     own.sort_by_key(|f| f.path().to_path_buf());
-    let named =
-        files.into_iter().map(|f| (String::new(), f)).chain(own.into_iter().map(|f| ("shadewire/".to_string(), f)));
+    let mut adsk = Vec::new();
+    collect(&ADSK_LIBRARIES, &mut adsk);
+    adsk.sort_by_key(|f| f.path().to_path_buf());
+    let named = files
+        .into_iter()
+        .map(|f| (String::new(), f))
+        .chain(own.into_iter().map(|f| ("shadewire/".to_string(), f)))
+        .chain(adsk.into_iter().map(|f| ("adsk/".to_string(), f)));
     let documents = named
         .map(|(prefix, file)| {
             let name = format!("{prefix}{}", file.path().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
             let text = file.contents_utf8().unwrap_or_else(|| panic!("{name} is not utf-8"));
-            let root = parse_str(text, Some(&name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut root = parse_str(text, Some(&name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            skip_duplicates(&mut root);
             build(&root, Some(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))
         })
         .collect();
@@ -61,6 +73,25 @@ fn load() -> Library {
         panic!("standard library: {message}");
     }
     library
+}
+
+/// Drop an element named like an earlier one in its scope, as upstream's XML reader does (`readXmlChildren` skips a
+/// child whose name is taken): Autodesk's glazing graph declares two of its nodes twice. A user document with a
+/// duplicate stays an error.
+fn skip_duplicates(element: &mut Element) {
+    let mut seen: Vec<String> = Vec::new();
+    element.children.retain(|child| {
+        let name = child.name();
+        if name.is_empty() || !seen.iter().any(|s| s == name) {
+            seen.push(name.to_string());
+            true
+        } else {
+            false
+        }
+    });
+    for child in &mut element.children {
+        skip_duplicates(child);
+    }
 }
 
 pub fn standard() -> &'static Library {

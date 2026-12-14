@@ -1,6 +1,8 @@
 //! Every MaterialX document in the repository builds: the upstream resources, the test fixtures, the oracle
 //! materials and the libraries themselves. The builder checks names as XML elements land (unique in their scope,
-//! inputs unique in their node), so a document these checks refuse fails here, naming the element.
+//! inputs unique in their node), so a document these checks refuse fails here, naming the element. Autodesk's library
+//! (`shadewire-nodes/adsk`) declares two nodes twice in one graph; it is built only by the library loader, which
+//! skips such duplicates as upstream's XML reader does.
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +22,8 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
         if path.is_dir() {
-            if name != "target" && !name.starts_with('.') {
+            let adsk = path.ends_with("shadewire-nodes/adsk");
+            if name != "target" && !name.starts_with('.') && !adsk {
                 collect(&path, out);
             }
         } else if path.extension().is_some_and(|e| e == "mtlx") {

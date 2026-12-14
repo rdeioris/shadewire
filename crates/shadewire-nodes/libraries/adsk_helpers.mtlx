@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!--
+  Shadewire (MIT): nodegraph implementations of the Autodesk library nodes (adsk/libraries) that Autodesk implements
+  only per language (adsklib/genglsl/mx_*.glsl). Each graph follows the GLSL function it names.
+-->
+<materialx version="1.39">
+
+  <!--
+    mx_backface_util: opacity || (backfacing && backface_cullingbool), as a color. The IR has no front-facing
+    input, so every face is a front face here: the result is 1 where opacity is not 0, else 0.
+  -->
+  <nodegraph name="NG_shadewire_adsk_backface_util" nodedef="adsk:ND_backface_util">
+    <ifequal name="result" type="color3">
+      <input name="value1" type="float" interfacename="opacity" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="color3" value="0.0, 0.0, 0.0" />
+      <input name="in2" type="color3" value="1.0, 1.0, 1.0" />
+    </ifequal>
+    <output name="out" type="color3" nodename="result" />
+  </nodegraph>
+
+</materialx>

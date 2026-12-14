@@ -4,7 +4,9 @@ The node library of [Shadewire](https://github.com/rdeioris/shadewire): every no
 is defined, and how an instance of it becomes Shadewire's IR. It embeds MaterialX's standard libraries (`stdlib`,
 `pbrlib`, `bxdf`, `cmlib` from v1.39.5, Apache-2.0: see `materialx/LICENSE` and NOTICE) and Shadewire's own
 (`libraries/`, including `shadewire_ir.mtlx`: nodedefs for IR-only nodes, derivatives, hextile, gradient
-samples), resolves a node to its nodedef by category and types, inlines nodegraph implementations, makes leaf
+samples), and Autodesk's `adsk` library (`adsk/`, from Autodesk's MaterialX fork, Apache-2.0: `adsk:bitmap`,
+`adsk:normal_map`, `adsk:height_map` and the Prism shaders `adsk:metal`, `adsk:opaque`, `adsk:transparent`,
+`adsk:layered`, `adsk:glazing`, graphs over `standard_surface`). It resolves a node to its nodedef by category and types, inlines nodegraph implementations, makes leaf
 nodedefs into ops, and finishes a material as a shading model or a closure tree.
 
 Front ends depend on it: `shadewire-mtlx` reads MaterialX documents and lowers them here; a front end for another

@@ -3,14 +3,16 @@
 use shadewire::{Error, SourceInfo};
 
 use crate::include::{Resolver, resolve_includes};
-use crate::upgrade::upgrade;
+use crate::upgrade::{upgrade, upgrade_elements};
 use shadewire_nodes::document::build::build;
 use shadewire_nodes::elaborate::elaborate;
 use shadewire_nodes::library::standard;
 use shadewire_nodes::parse::parse_str;
+use shadewire_nodes::version::document_version;
 use shadewire_nodes::{IrOptions, MaterialIr};
 
-/// MaterialX text to the IR: parse, includes, build, upgrade, elaborate. Not optimized.
+/// MaterialX text to the IR: parse, includes, build, upgrade (1.37 on the element tree, before the build), elaborate.
+/// Not optimized.
 /// `location` names the document (in messages, and as the base `resolver` joins includes to): an OS path, or any
 /// string the resolver understands. `resolver` joins and reads each `xi:include`; `Resolver::default()` reads the
 /// file system.
@@ -22,9 +24,10 @@ pub fn to_ir(
     resolver: &Resolver,
 ) -> Result<MaterialIr, Error> {
     let root = parse_str(text, location)?;
-    let root = resolve_includes(root, location, resolver)?;
+    let mut root = resolve_includes(root, location, resolver)?;
+    let (major, minor) = document_version(&root)?;
+    upgrade_elements(&mut root, standard());
     let document = build(&root, location)?;
-    let (major, minor) = document.version;
     let document = upgrade(document)?;
     let dag = elaborate(&document, standard(), options, material)?;
     let source = SourceInfo { source: "mtlx".to_string(), mtlx_version: format!("{major}.{minor}") };
@@ -34,7 +37,8 @@ pub fn to_ir(
 /// The names of the document's materials (`surfacematerial` nodes), in document order.
 pub fn material_names(text: &str, location: Option<&str>, resolver: &Resolver) -> Result<Vec<String>, Error> {
     let root = parse_str(text, location)?;
-    let root = resolve_includes(root, location, resolver)?;
+    let mut root = resolve_includes(root, location, resolver)?;
+    upgrade_elements(&mut root, standard());
     let document = build(&root, location)?;
     Ok(document.nodes.iter().filter(|n| n.category == "surfacematerial").map(|n| n.name.clone()).collect())
 }
@@ -131,6 +135,49 @@ mod tests {
             })
             .collect();
         assert!(kinds.contains(&"subsurface_bsdf"), "{kinds:?}");
+    }
+
+    /// A 1.37 material: a `shaderref` binding a nodegraph output and values, upgraded on the element tree.
+    #[test]
+    fn a_1_37_material_upgrades_and_lowers() {
+        let text = r#"<materialx version="1.37">
+          <nodegraph name="NG">
+            <constant name="c" type="color3"><parameter name="value" type="color3" value="1, 0.1, 0"/></constant>
+            <output name="out" type="color3" nodename="c"/>
+          </nodegraph>
+          <material name="M">
+            <shaderref name="SR" node="standard_surface">
+              <bindinput name="base_color" type="color3" nodegraph="NG" output="out"/>
+              <bindinput name="specular_roughness" type="float" value="0.6"/>
+            </shaderref>
+          </material>
+        </materialx>"#;
+        assert_eq!(material_names(text, None, &Resolver::default()).unwrap(), ["M"]);
+        let options = IrOptions::with_models(&["standard_surface"]);
+        let ir = to_ir(text, None, None, &options, &Resolver::default()).unwrap();
+        assert_eq!(ir.source.mtlx_version, "1.37");
+        let dump = ir.dag.dump();
+        assert!(dump.contains("1, 0.1, 0"), "{dump}");
+        assert!(dump.contains("specular_roughness = 0.6"), "{dump}");
+    }
+
+    /// Autodesk's Prism shaders lower through the `adsk` library graphs to the standard_surface inside them.
+    #[test]
+    fn an_adsk_metal_lowers_to_standard_surface() {
+        let text = r#"<materialx version="1.38">
+          <adsk:metal name="SR" type="surfaceshader">
+            <input name="metal_f0" type="color3" value="0.9, 0.6, 0.2"/>
+            <input name="surface_roughness" type="float" value="0.3"/>
+          </adsk:metal>
+          <surfacematerial name="M" type="material">
+            <input name="surfaceshader" type="surfaceshader" nodename="SR"/>
+          </surfacematerial>
+        </materialx>"#;
+        let options = IrOptions::with_models(&["standard_surface"]);
+        let ir = to_ir(text, None, None, &options, &Resolver::default()).unwrap();
+        assert_eq!(ir.dag.surface.model, "standard_surface");
+        let dump = ir.dag.dump();
+        assert!(dump.contains("metal_f0 = 0.9, 0.6, 0.2"), "{dump}");
     }
 
     #[test]

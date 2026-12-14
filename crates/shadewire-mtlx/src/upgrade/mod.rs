@@ -1,7 +1,9 @@
 //! Document upgrades: bring older MaterialX documents to 1.39.
 //!
 //! Ported from `Document::upgradeVersion` in upstream `MaterialXCore/Version.cpp`
-//! (the 1.38 to 1.39 section), restricted to the nodes Shadewire handles.
+//! (the 1.37 to 1.38 and 1.38 to 1.39 sections), restricted to the nodes Shadewire handles. 1.37 is upgraded on the
+//! element tree ([`upgrade_elements`]), since its `material` and `parameter` elements have no place in the typed
+//! document; 1.38 on the document ([`upgrade`]).
 
 pub mod atan2;
 pub mod channels;
@@ -10,6 +12,7 @@ pub mod scope;
 pub mod subsurface;
 pub mod switch;
 pub mod swizzle;
+pub mod v1_37;
 
 #[cfg(test)]
 pub mod test_doc;
@@ -17,8 +20,20 @@ pub mod test_doc;
 use shadewire::{Error, Location};
 
 use shadewire_nodes::document::Document;
+use shadewire_nodes::element::Element;
+use shadewire_nodes::library::Library;
+use shadewire_nodes::version::document_version;
 
-/// Upgrade `doc` to 1.39. 1.39 passes through; 1.38 gets the rules; anything else is refused.
+/// Upgrade a 1.37 document tree to 1.38, before it is built; any other version is left alone (a bad version
+/// attribute too: the build reports it). `library` resolves the shaders 1.37 materials name.
+pub fn upgrade_elements(root: &mut Element, library: &Library) {
+    if document_version(root).ok() == Some((1, 37)) {
+        v1_37::apply(root, library);
+    }
+}
+
+/// Upgrade `doc` to 1.39. 1.39 passes through; 1.38 gets the rules; anything else is refused (a 1.37 document is
+/// upgraded to 1.38 by [`upgrade_elements`] before it is built).
 pub fn upgrade(mut doc: Document) -> Result<Document, Error> {
     match doc.version {
         (1, 39) => Ok(doc),
