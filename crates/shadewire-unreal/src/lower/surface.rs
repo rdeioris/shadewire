@@ -597,7 +597,8 @@ pub(super) fn direction(l: &mut Lowerer, v: NodeId, tangent_space: bool, origin:
 
 /// The dag finished with `base`'s surface, and the lowering's warnings; with `occlusion`, a linked AmbientOcclusion
 /// pin (clamped to 0..1) is one more field of an `open_pbr_surface`, `occlusion`.
-pub fn finish(mut l: Lowerer, base: &Material, occlusion: bool) -> Result<(Dag, Vec<String>), Error> {
+pub fn finish(mut l: Lowerer, base: &Material, extras: super::Extras) -> Result<(Dag, Vec<String>), Error> {
+    let occlusion = extras.occlusion;
     let p = pins(&mut l, base)?;
     let settings = l.params.settings.clone();
     if settings.domain != "MD_Surface" {
@@ -713,13 +714,42 @@ pub fn finish(mut l: Lowerer, base: &Material, occlusion: bool) -> Result<(Dag, 
         }
         false => None,
     };
+    let written = match extras.virtual_texture_output {
+        true => virtual_texture_output(&mut l)?,
+        false => Vec::new(),
+    };
     let fields: Vec<(&str, Arg)> = fields.iter().map(|(n, a)| (n.as_str(), a.clone())).collect();
     let Lowerer { e, warnings, .. } = l;
     let mut dag = e.finish_model("open_pbr_surface", &fields, &base.name)?;
     if let Some(node) = occlusion {
         dag.surface.fields.push(SurfaceField { name: "occlusion".to_string(), ty: Type::Float, node });
     }
+    for (name, ty, node) in written {
+        dag.surface.fields.push(SurfaceField { name, ty, node });
+    }
     Ok((dag, warnings))
+}
+
+/// The linked inputs of the material's Runtime Virtual Texture Output (in its own graph, not a function's), as
+/// `rvt_<input>` fields: name, type and node (see `Extras::virtual_texture_output`).
+fn virtual_texture_output(l: &mut Lowerer) -> Result<Vec<(String, Type, NodeId)>, Error> {
+    let Some(writer) =
+        l.frames[0].exprs.values().copied().find(|e| super::short(&e.class) == "RuntimeVirtualTextureOutput")
+    else {
+        return Ok(Vec::new());
+    };
+    let o = l.origin(0, writer);
+    let mut out = Vec::new();
+    for input in &writer.inputs {
+        let Some(from) = input.from.clone() else { continue };
+        let at = super::fallback::VIRTUAL_TEXTURE_CHANNELS.iter().position(|c| *c == input.name);
+        let width = at.map_or(1, |k| super::fallback::VIRTUAL_TEXTURE_OUTPUTS[k]);
+        let value = l.link(0, &from, input.mask)?;
+        let value = l.cast(value, width, &o)?;
+        let ty = l.e.dag.node(value).ty;
+        out.push((format!("rvt_{}", input.name.to_ascii_lowercase()), ty, value));
+    }
+    Ok(out)
 }
 
 /// The opacity the blend mode makes of the pins: Opacity for translucency, OpacityMask against the clip value for

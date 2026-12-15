@@ -469,42 +469,54 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+/// What a host may ask the lowering for besides the surface (`crate::to_ir_with`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extras {
+    /// The AmbientOcclusion pin, when linked, as an `occlusion` surface field (see `crate::to_ir_with_occlusion`).
+    pub occlusion: bool,
+    /// What the material writes into runtime virtual textures: each linked input of its Runtime Virtual Texture
+    /// Output as a surface field `rvt_<input>` (lower case: `rvt_basecolor`, `rvt_worldheight`, ...), at the
+    /// width of the sample output of that name (1 for Opacity), in Unreal's terms (world space, centimetres).
+    pub virtual_texture_output: bool,
+}
+
 /// `material` of `doc` lowered for `options`, on a thread with `STACK_BYTES` of stack (the caller's thread when
 /// none can be made): lowering recurses along the graph.
 pub fn lower(doc: &Document, material: &Material, options: &IrOptions) -> Result<MaterialIr, Error> {
-    lower_on_a_thread(doc, material, options, false)
+    lower_with(doc, material, options, Extras::default())
 }
 
 /// [`lower`], with the AmbientOcclusion pin, when linked, as an `occlusion` surface field (see
 /// `crate::to_ir_with_occlusion`).
 pub fn lower_with_occlusion(doc: &Document, material: &Material, options: &IrOptions) -> Result<MaterialIr, Error> {
-    lower_on_a_thread(doc, material, options, true)
+    lower_with(doc, material, options, Extras { occlusion: true, ..Extras::default() })
 }
 
-fn lower_on_a_thread(
+/// [`lower`] with `extras`.
+pub fn lower_with(
     doc: &Document,
     material: &Material,
     options: &IrOptions,
-    occlusion: bool,
+    extras: Extras,
 ) -> Result<MaterialIr, Error> {
     std::thread::scope(|threads| {
         let builder = std::thread::Builder::new().name("shadewire-unreal".to_string()).stack_size(STACK_BYTES);
-        match builder.spawn_scoped(threads, || lower_here(doc, material, options, occlusion)) {
+        match builder.spawn_scoped(threads, || lower_here(doc, material, options, extras)) {
             Ok(handle) => match handle.join() {
                 Ok(result) => result,
                 Err(panic) => std::panic::resume_unwind(panic),
             },
-            Err(_) => lower_here(doc, material, options, occlusion),
+            Err(_) => lower_here(doc, material, options, extras),
         }
     })
 }
 
-fn lower_here(doc: &Document, material: &Material, options: &IrOptions, occlusion: bool) -> Result<MaterialIr, Error> {
+fn lower_here(doc: &Document, material: &Material, options: &IrOptions, extras: Extras) -> Result<MaterialIr, Error> {
     let (base, params, mut warnings) = params::resolve(doc, material)?;
     let synthetic = Synthetic::new();
     let e = Elaborator::standalone(&synthetic, options);
     let l = Lowerer::new(e, doc, base, params);
-    let (dag, mut lowered) = surface::finish(l, base, occlusion)?;
+    let (dag, mut lowered) = surface::finish(l, base, extras)?;
     warnings.append(&mut lowered);
     let source = SourceInfo { source: "unreal".to_string(), mtlx_version: doc.producer.clone() };
     Ok(MaterialIr { dag, source, warnings })

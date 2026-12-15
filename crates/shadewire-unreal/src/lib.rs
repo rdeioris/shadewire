@@ -9,6 +9,10 @@ pub mod document;
 pub mod lower;
 
 pub use document::material_names;
+pub use lower::Extras;
+pub use lower::fallback::{
+    VIRTUAL_TEXTURE_CHANNELS, VIRTUAL_TEXTURE_PREFIX, parse_virtual_texture_geomprop, virtual_texture_geomprop,
+};
 /// The options and result types of [`to_ir`], re-exported so an Unreal user needs one crate.
 pub use shadewire_nodes::{IrOptions, MaterialIr};
 
@@ -29,4 +33,18 @@ pub fn to_ir_with_occlusion(text: &str, material: Option<&str>, options: &IrOpti
     let doc = document::parse(text)?;
     let material = document::pick_material(&doc, material)?;
     lower::lower_with_occlusion(&doc, material, options)
+}
+
+/// [`to_ir`] with `extras`: the ambient occlusion field (as [`to_ir_with_occlusion`]) and what the material writes
+/// into runtime virtual textures (`Extras::virtual_texture_output`), for a host that answers other materials'
+/// virtual texture samples (the geomprops [`virtual_texture_geomprop`] names) with them.
+pub fn to_ir_with(
+    text: &str,
+    material: Option<&str>,
+    options: &IrOptions,
+    extras: Extras,
+) -> Result<MaterialIr, Error> {
+    let doc = document::parse(text)?;
+    let material = document::pick_material(&doc, material)?;
+    lower::lower_with(&doc, material, options, extras)
 }

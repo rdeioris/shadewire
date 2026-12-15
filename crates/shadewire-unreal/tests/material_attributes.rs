@@ -4,7 +4,7 @@
 //! texture and their own attributes, and were read as Unreal's default surface.
 
 use serde_json::{Value, json};
-use shadewire::testing::assert_same_material;
+use shadewire::testing::{assert_same_evaluation, assert_same_material};
 use shadewire_unreal::{IrOptions, to_ir};
 
 const C1: [f32; 3] = [0.8, 0.6, 0.4];
@@ -197,7 +197,7 @@ fn blend_material_attributes_lerps_every_pin_with_unreal_defaults_for_unset_ones
 }
 
 #[test]
-fn a_runtime_virtual_texture_reads_as_zero_at_the_width_of_each_output() {
+fn a_runtime_virtual_texture_reads_its_geomprops_at_the_width_of_each_output() {
     let sample = json!({
         "name": "Rvt",
         "class": "MaterialExpressionRuntimeVirtualTextureSample",
@@ -235,7 +235,32 @@ fn a_runtime_virtual_texture_reads_as_zero_at_the_width_of_each_output() {
     let attributes = to_ir(&attributes, None, &options).unwrap();
     let direct = to_ir(&direct, None, &options).unwrap();
     assert!(attributes.warnings.iter().any(|w| w.contains("runtime virtual texture")), "{:?}", attributes.warnings);
-    assert_same_material(&attributes.dag, &direct.dag, "a runtime virtual texture's outputs");
+    // Each output read is the landscape's geomprop at its width (0 by default: what the host without them sees).
+    let mut reads: Vec<(String, shadewire::Type)> = attributes
+        .dag
+        .nodes
+        .iter()
+        .filter_map(|n| match &n.kind {
+            shadewire::NodeKind::Context(shadewire::ContextRead::GeomProp { name, ty }) => Some((name.clone(), *ty)),
+            _ => None,
+        })
+        .collect();
+    reads.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        reads,
+        vec![
+            ("unreal_rvt_BaseColor_RVT_Environment".to_string(), shadewire::Type::Vector3),
+            ("unreal_rvt_Roughness_RVT_Environment".to_string(), shadewire::Type::Float),
+        ]
+    );
+    let mut defaults = attributes.dag.clone();
+    for node in &mut defaults.nodes {
+        if let shadewire::NodeKind::Context(shadewire::ContextRead::GeomProp { name, .. }) = &node.kind {
+            node.kind = shadewire::NodeKind::Const(attributes.dag.geomprop_defaults[name].clone());
+        }
+    }
+    defaults.geomprop_defaults.clear();
+    assert_same_evaluation(&defaults, &direct.dag, "a runtime virtual texture's outputs at their defaults");
 }
 
 fn break_attributes(name: &str, from: &str) -> Value {
