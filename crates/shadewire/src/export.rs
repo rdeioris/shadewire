@@ -15,6 +15,11 @@
 //! A `lookup` reads `tables[table]` (each `{"type", "values"}`, a constant array) at the integer node in `args`,
 //! clamped to the table. Lookups and `tables` were added within version 1: a reader that does not know them reads
 //! the node as it reads any unknown kind.
+//!
+//! A `stub` reads output `output` (its position in `index`) of a call to `stubs[stub]` (each `{"name", "inputs",
+//! "outputs", "origin"}`, an output with its default `value`) with `args`, one per input; `name` is the stub's and
+//! `value` the output's default, for a reader that cannot call the host. Stubs and `stubs` were added within version
+//! 1, like lookups.
 
 use std::collections::BTreeMap;
 
@@ -50,7 +55,7 @@ pub struct ExportNode {
     pub ty: Type,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<ExportValue>,
-    /// A uniform's name, or a geomprop's.
+    /// A uniform's name, a geomprop's, or a stub's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// A context read: `position`, `normal`, `tangent`, `bitangent`, `texcoord`, `geomcolor`, `geomprop`,
@@ -59,7 +64,7 @@ pub struct ExportNode {
     pub read: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space: Option<&'static str>,
-    /// A texcoord or geomcolor set; an `extract` channel; a hextile tile.
+    /// A texcoord or geomcolor set; an `extract` channel; a hextile tile; the output a stub node reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,6 +90,12 @@ pub struct ExportNode {
     /// A sample's explicit gradients: the nodes of d(uv)/dx and d(uv)/dy.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grad: Option<[u32; 2]>,
+    /// A stub call's declaration, an index into `stubs`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stub: Option<usize>,
+    /// The output of the stub a stub node reads, by name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
 }
@@ -105,6 +116,25 @@ pub struct ExportCompound {
     pub origin: String,
 }
 
+/// A host stub declaration (`StubDecl`): the function `shadewire_stub_<name>` and its result struct.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ExportStub {
+    pub name: String,
+    pub inputs: Vec<ExportPort>,
+    pub outputs: Vec<ExportPort>,
+    pub origin: String,
+}
+
+/// A stub's input, or an output with its default.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ExportPort {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: Type,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<ExportValue>,
+}
+
 /// A constant array lookups read.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ExportTable {
@@ -122,6 +152,8 @@ pub struct ExportDocument {
     pub textures: Vec<TextureDesc>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<ExportTable>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stubs: Vec<ExportStub>,
     pub fields: Vec<ExportField>,
     pub compounds: Vec<ExportCompound>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,6 +196,8 @@ fn empty(kind: &'static str, ty: Type) -> ExportNode {
         table: None,
         uv: None,
         grad: None,
+        stub: None,
+        output: None,
         origin: None,
     }
 }
@@ -240,6 +274,18 @@ pub fn export(dag: &Dag) -> ExportDocument {
                 NodeKind::Lookup { table, index } => {
                     ExportNode { table: Some(*table), args: vec![index.0], ..empty("lookup", n.ty) }
                 }
+                NodeKind::Stub { stub, args, output } => {
+                    let decl = &dag.stubs[*stub];
+                    ExportNode {
+                        stub: Some(*stub),
+                        name: Some(decl.name.clone()),
+                        output: Some(decl.outputs[*output].0.clone()),
+                        index: Some(*output as u32),
+                        args: args.iter().map(|a| a.0).collect(),
+                        value: Some((&decl.outputs[*output].2).into()),
+                        ..empty("stub", n.ty)
+                    }
+                }
             };
             out.origin = (!n.origin.is_empty()).then(|| n.origin.clone());
             out
@@ -255,6 +301,24 @@ pub fn export(dag: &Dag) -> ExportDocument {
             .tables
             .iter()
             .map(|t| ExportTable { ty: t.ty, values: t.values.iter().map(ExportValue::from).collect() })
+            .collect(),
+        stubs: dag
+            .stubs
+            .iter()
+            .map(|s| ExportStub {
+                name: s.name.clone(),
+                inputs: s
+                    .inputs
+                    .iter()
+                    .map(|(name, ty)| ExportPort { name: name.clone(), ty: *ty, value: None })
+                    .collect(),
+                outputs: s
+                    .outputs
+                    .iter()
+                    .map(|(name, ty, value)| ExportPort { name: name.clone(), ty: *ty, value: Some(value.into()) })
+                    .collect(),
+                origin: s.origin.clone(),
+            })
             .collect(),
         fields: dag
             .surface
@@ -341,6 +405,23 @@ mod tests {
             serde_json::json!({"kind": "sample", "type": "float", "value": [0.0], "texture": 0, "uv": 0})
         );
         assert_eq!(json[4]["grad"], serde_json::json!([1, 2]));
+    }
+
+    #[test]
+    fn stub_reads_name_their_stub_output_and_default() {
+        let json = serde_json::to_value(export(&crate::shader::fixtures::stub_calls())).unwrap();
+        assert_eq!(
+            json["nodes"][3],
+            serde_json::json!({
+                "kind": "stub", "type": "float", "value": [0.75], "name": "unreal_vt_env", "index": 1,
+                "args": [0, 1], "stub": 0, "output": "out"
+            })
+        );
+        assert_eq!(
+            json["stubs"][0]["outputs"][0],
+            serde_json::json!({"name": "basecolor", "type": "color3", "value": [0.5, 0.25, 0.125]})
+        );
+        assert_eq!(json["stubs"][0]["inputs"][0], serde_json::json!({"name": "position", "type": "vector3"}));
     }
 
     #[test]

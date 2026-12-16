@@ -131,6 +131,7 @@ mod tests {
             colorspace: None,
             address,
             filter,
+            derivative_through_stub: false,
         }
     }
 

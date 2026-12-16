@@ -1,0 +1,82 @@
+use serde::Serialize;
+
+use crate::{Dag, NodeKind, Type, Value};
+
+/// A host stub the code calls (`StubDecl`): the host defines `function`, returning the struct `struct_name` whose
+/// members are the outputs in order. Names are as authored; the code's parameter and member names are those
+/// `contract.host_functions` lists.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StubReflection {
+    pub name: String,
+    /// `shadewire_stub_<name>`.
+    pub function: String,
+    /// `<name>_out`.
+    #[serde(rename = "struct")]
+    pub struct_name: String,
+    pub inputs: Vec<StubPort>,
+    pub outputs: Vec<StubPort>,
+    /// The nodedef the stub declares.
+    pub origin: String,
+}
+
+/// A stub input, or an output with its `default`: what a host without the stub's implementation returns.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StubPort {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: Type,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<Value>,
+}
+
+/// The stubs live nodes call, in `Dag::stubs` order.
+pub fn stubs(dag: &Dag, live: &[bool]) -> Vec<StubReflection> {
+    let mut called = vec![false; dag.stubs.len()];
+    for (i, node) in dag.nodes.iter().enumerate() {
+        if let NodeKind::Stub { stub, .. } = node.kind
+            && live[i]
+        {
+            called[stub] = true;
+        }
+    }
+    dag.stubs
+        .iter()
+        .zip(called)
+        .filter(|(_, c)| *c)
+        .map(|(s, _)| StubReflection {
+            name: s.name.clone(),
+            function: s.function_name(),
+            struct_name: s.struct_name(),
+            inputs: s.inputs.iter().map(|(name, ty)| StubPort { name: name.clone(), ty: *ty, default: None }).collect(),
+            outputs: s
+                .outputs
+                .iter()
+                .map(|(name, ty, value)| StubPort { name: name.clone(), ty: *ty, default: Some(value.clone()) })
+                .collect(),
+            origin: s.origin.clone(),
+        })
+        .collect()
+}
+
+/// For each texture, whether a live sample of it has coordinates (or explicit gradients) that depend on a stub
+/// output, by `Dag::textures` index. With host derivatives a stub output's derivative is zero (the host cannot
+/// differentiate code it has not seen), so such a lookup's gradients miss the stub's part.
+pub fn derivative_through_stub(dag: &Dag, live: &[bool]) -> Vec<bool> {
+    let mut through = vec![false; dag.nodes.len()];
+    let mut out = vec![false; dag.textures.len()];
+    for (i, node) in dag.nodes.iter().enumerate() {
+        // A sample's own derivative is zero anyway (a dependent read): only ops carry a stub's.
+        through[i] = match &node.kind {
+            NodeKind::Stub { .. } => true,
+            NodeKind::Sample { .. } => false,
+            kind => crate::dag::node_args(kind).iter().any(|a| through[a.index()]),
+        };
+        if let NodeKind::Sample { texture, uv, grad, .. } = &node.kind
+            && live[i]
+            && (through[uv.index()] || grad.is_some_and(|g| g.iter().any(|d| through[d.index()])))
+        {
+            out[*texture] = true;
+        }
+    }
+    out
+}

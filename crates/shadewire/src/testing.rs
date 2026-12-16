@@ -70,6 +70,15 @@ fn uniforms(dag: &Dag) -> BTreeSet<(String, String)> {
     named.collect()
 }
 
+/// The stub declarations the nodes call, and which output of which stub each stub node reads.
+fn stub_reads(dag: &Dag) -> BTreeSet<String> {
+    let reads = dag.nodes.iter().filter_map(|n| match &n.kind {
+        NodeKind::Stub { stub, output, .. } => Some(format!("{:?}.{output}", dag.stubs[*stub])),
+        _ => None,
+    });
+    reads.collect()
+}
+
 /// The writer's definition of correct: `b` (read from what `a` wrote) is the same material as `a`.
 pub fn assert_same_material(a: &Dag, b: &Dag, written: &str) {
     same_material(a, b, written, true);
@@ -96,6 +105,7 @@ fn same_material(a: &Dag, b: &Dag, written: &str, texture_colorspaces: bool) {
     let textures = |d: &Dag| d.textures.iter().map(texture).collect::<BTreeSet<_>>();
     assert_eq!(textures(a), textures(b), "textures\n{written}");
     assert_eq!(a.surface.closure, b.surface.closure, "closure tree\n{written}");
+    assert_eq!(stub_reads(a), stub_reads(b), "stub reads\n{written}");
     assert_same_evaluation(a, b, written);
 }
 

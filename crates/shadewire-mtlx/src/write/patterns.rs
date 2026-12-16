@@ -42,6 +42,11 @@ pub struct Patterns<'a> {
     pub(super) aliases: HashMap<NodeId, NodeId>,
     /// The output `reach` made for a node.
     pub(super) reached: HashMap<NodeId, String>,
+    /// The node written for each stub call, by `(stub, args)`.
+    pub(super) stub_calls: HashMap<(usize, Vec<NodeId>), String>,
+    /// The stubs whose calls are written, by `Dag::stubs` index in the order first written: their nodedefs go into
+    /// the document.
+    pub stubs_written: Vec<usize>,
 }
 
 /// Writes every node the plan does not skip, in dag order, into a nodegraph named `NG_{name}`, `name` the
@@ -67,6 +72,8 @@ pub fn write_patterns<'a>(
         readers: plan.readers.clone(),
         aliases: plan.aliases.clone(),
         reached: HashMap::new(),
+        stub_calls: HashMap::new(),
+        stubs_written: Vec::new(),
     };
     patterns.name_uniforms(dag);
     let mut shader_only: HashMap<NodeId, usize> = HashMap::new();
@@ -99,6 +106,7 @@ pub fn write_patterns<'a>(
             NodeKind::Uniform { .. } => {}
             NodeKind::Sample { .. } => patterns.write_sample(dag, plan, index, id)?,
             NodeKind::Op { .. } => patterns.write_op(dag, plan, index, id)?,
+            NodeKind::Stub { .. } => patterns.write_stub(dag, plan, id)?,
             // MaterialX has no arrays; a table could become a tree of `switch` nodes, which is not written yet.
             NodeKind::Lookup { .. } => {
                 return Err(Error::BadValue {

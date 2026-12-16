@@ -106,6 +106,27 @@ pub fn structure_hash(dag: &Dag) -> String {
                 }
                 h.number(index.0 as u64);
             }
+            NodeKind::Stub { stub, args, output } => {
+                h.byte(6);
+                let decl = &dag.stubs[*stub];
+                h.text(&decl.name);
+                h.number(decl.inputs.len() as u64);
+                for (name, ty) in &decl.inputs {
+                    h.text(name);
+                    h.text(ty.mtlx_name());
+                }
+                h.number(decl.outputs.len() as u64);
+                for (name, ty, value) in &decl.outputs {
+                    h.text(name);
+                    h.text(ty.mtlx_name());
+                    h.value(value);
+                }
+                h.number(*output as u64);
+                h.number(args.len() as u64);
+                for arg in args {
+                    h.number(arg.0 as u64);
+                }
+            }
             NodeKind::Op { op, args } => {
                 h.byte(4);
                 h.text(&format!("{op:?}"));

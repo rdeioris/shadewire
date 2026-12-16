@@ -1,4 +1,7 @@
-//! One `let n{i}: T = ...;` per live node: constants and ops, uniform reads, host reads and texture samples.
+//! One `let n{i}: T = ...;` per live node: constants and ops, uniform reads, host reads, texture samples and stub
+//! outputs.
+
+use std::collections::HashMap;
 
 use super::MaterialOptions;
 use super::derivative::{Axis, cone, derivative, dnode};
@@ -7,7 +10,7 @@ use super::values::*;
 use crate::reflection::TextureReflection;
 use crate::reflection::live::live_nodes;
 use crate::shader::ast::*;
-use crate::shader::names::UniformNames;
+use crate::shader::names::{UniformNames, ident};
 use crate::{AddressMode, ContextRead, Dag, NodeId, NodeKind, Op, Reflection, Value};
 
 /// The uniform block's variable and struct.
@@ -24,6 +27,11 @@ pub fn sampler_name(index: usize) -> String {
 
 pub fn table_name(index: usize) -> String {
     format!("shadewire_l{index}")
+}
+
+/// The local holding the result of the stub call node `index` makes (the first live node of its `(stub, args)`).
+pub fn stub_call_name(index: usize) -> String {
+    format!("n{index}_call")
 }
 
 /// `table[clamp(index, 0, len - 1)]`: a table read at a run-time index, of the table's element type. A float
@@ -90,6 +98,8 @@ fn lets(
     let live = live_nodes(dag);
     let carried = if options.host_derivatives { cone(dag, &live) } else { vec![false; dag.nodes.len()] };
     let mut nodes = vec![Vec::new(); dag.nodes.len()];
+    // The first live node of each `(stub, args)`, which makes the call every output read of it shares.
+    let mut calls: HashMap<(usize, &[NodeId]), usize> = HashMap::new();
     for (i, n) in dag.nodes.iter().enumerate() {
         if !live[i] {
             continue;
@@ -132,6 +142,23 @@ fn lets(
                 literal(&Value::zero(n.ty))
             }
             NodeKind::Lookup { table, index } => lookup(dag, *table, node(*index, Ty::of(dag.node(*index).ty))),
+            NodeKind::Stub { stub, args, output } => {
+                let decl = &dag.stubs[*stub];
+                let result = Ty::Struct(decl.struct_name());
+                let first = *calls.entry((*stub, args.as_slice())).or_insert(i);
+                if first == i {
+                    let values = args
+                        .iter()
+                        .zip(&decl.inputs)
+                        .map(|(a, (_, t))| cast(node(*a, Ty::of(dag.node(*a).ty)), &Ty::of(*t)))
+                        .collect();
+                    let call = Expr::call(decl.function_name(), values, result.clone());
+                    let name = stub_call_name(i);
+                    nodes[i].push(Stmt::Let { name, ty: result.clone(), value: Some(call), mutable: false });
+                }
+                let (name, out_ty, _) = &decl.outputs[*output];
+                cast(Expr::name(stub_call_name(first), result).member(ident(name), Ty::of(*out_ty)), &ty)
+            }
             NodeKind::Const(_) | NodeKind::Op { .. } => pure(dag, id),
         };
         let lines = &mut nodes[i];

@@ -23,7 +23,7 @@ impl ContextSource for NoContext {
 
 impl<'a> Elaborator<'a> {
     /// The value of `id` when every leaf under it is a `Const`; `None` when it
-    /// reaches a uniform, a context read, a sample or a context-reading op.
+    /// reaches a uniform, a context read, a sample, a stub or a context-reading op.
     pub fn fold_constant(&self, id: NodeId) -> Option<Value> {
         fold_constant_of(&self.dag, id)
     }
@@ -50,7 +50,12 @@ fn fold_node(dag: &Dag, id: NodeId, memo: &mut HashMap<NodeId, Value>) -> Option
             eval_op(op, &values, node.ty, &mut NoContext)
         }
         NodeKind::Lookup { table, index } => dag.tables[*table].get(&fold_node(dag, *index, memo)?),
-        NodeKind::Op { .. } | NodeKind::Uniform { .. } | NodeKind::Context(_) | NodeKind::Sample { .. } => {
+        // A stub is the host's: never folded.
+        NodeKind::Op { .. }
+        | NodeKind::Uniform { .. }
+        | NodeKind::Context(_)
+        | NodeKind::Sample { .. }
+        | NodeKind::Stub { .. } => {
             return None;
         }
     };

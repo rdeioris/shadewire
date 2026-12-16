@@ -23,6 +23,8 @@ pub fn eval_nodes(dag: &Dag, ctx: &mut dyn ContextSource, textures: &dyn Texture
                 eval_op(op, &arg_values, node.ty, ctx)
             }
             NodeKind::Lookup { table, index } => dag.tables[*table].get(&values[index.index()]),
+            // No host here: a stub reads its default.
+            NodeKind::Stub { stub, output, .. } => dag.stubs[*stub].outputs[*output].2.clone(),
         };
         values.push(broadcast(&value, node.ty));
     }

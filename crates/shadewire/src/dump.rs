@@ -1,7 +1,8 @@
 use crate::{Dag, Node, NodeKind, Value};
 
 impl Dag {
-    /// One line per node, then one line per surface field, closure node and approximation.
+    /// One line per table and stub declaration, one per node, then one line per surface field, closure node and
+    /// approximation.
     pub fn dump(&self) -> String {
         let mut out = format!("model {}\n", self.surface.model);
         for (index, table) in self.tables.iter().enumerate() {
@@ -11,6 +12,18 @@ impl Dag {
                 table.ty.mtlx_name(),
                 values.len(),
                 values.join(", ")
+            ));
+        }
+        for (index, stub) in self.stubs.iter().enumerate() {
+            let inputs: Vec<String> = stub.inputs.iter().map(|(n, t)| format!("{n}: {}", t.mtlx_name())).collect();
+            let outputs: Vec<String> =
+                stub.outputs.iter().map(|(n, t, v)| format!("{n}: {} = {}", t.mtlx_name(), value_text(v))).collect();
+            out.push_str(&format!(
+                "stub S{index} {}({}) -> ({})    # {}\n",
+                stub.name,
+                inputs.join(", "),
+                outputs.join("; "),
+                stub.origin
             ));
         }
         for (index, node) in self.nodes.iter().enumerate() {
@@ -47,6 +60,10 @@ fn body(node: &Node) -> String {
             format!("{:?}({})", op, args.join(", "))
         }
         NodeKind::Lookup { table, index } => format!("lookup L{table}[%{}]", index.index()),
+        NodeKind::Stub { stub, args, output } => {
+            let args: Vec<String> = args.iter().map(|a| format!("%{}", a.index())).collect();
+            format!("stub S{stub}({}).{output}", args.join(", "))
+        }
     }
 }
 

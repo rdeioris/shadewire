@@ -12,6 +12,7 @@ impl Rebuilder {
         let mut new = Dag::new(&old.surface.model);
         new.textures = old.textures.clone();
         new.tables = old.tables.clone();
+        new.stubs = old.stubs.clone();
         new.approximations = old.approximations.clone();
         new.geomprop_defaults = old.geomprop_defaults.clone();
         new.uniform_ui = old.uniform_ui.clone();
@@ -34,6 +35,9 @@ impl Rebuilder {
                 grad: grad.map(|[dx, dy]| [self.remap(dx), self.remap(dy)]),
             },
             NodeKind::Lookup { table, index } => NodeKind::Lookup { table: *table, index: self.remap(*index) },
+            NodeKind::Stub { stub, args, output } => {
+                NodeKind::Stub { stub: *stub, args: args.iter().map(|a| self.remap(*a)).collect(), output: *output }
+            }
             other @ (NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_)) => other.clone(),
         }
     }

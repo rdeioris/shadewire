@@ -9,6 +9,7 @@ pub mod nodes;
 pub mod ops;
 pub mod values;
 
+use crate::reflection::HostReturn;
 use crate::reflection::contract::{self, EVAL_COVERAGE, EVAL_OPACITY, EVAL_SURFACE};
 use crate::shader::ast::*;
 use crate::shader::library;
@@ -84,16 +85,36 @@ pub fn texture_items(reflection: &Reflection) -> Vec<Item> {
     out
 }
 
-/// The host functions the code calls, as reflection lists them: the context reads, the geomprops and the
-/// transforms.
+/// The host functions the code calls, as reflection lists them: the context reads, the geomprops, the
+/// transforms and the stubs.
 pub fn host_functions(reflection: &Reflection) -> Vec<Function> {
-    contract::host_functions(&reflection.context)
+    contract::host_functions(reflection)
         .into_iter()
         .map(|f| Function {
             name: f.name,
             params: f.params.into_iter().map(|p| (p.name, Ty::of(p.ty))).collect(),
-            ret: Ty::of(f.returns),
+            ret: match f.returns {
+                HostReturn::Value(ty) => Ty::of(ty),
+                HostReturn::Struct { name, .. } => Ty::Struct(name),
+            },
             body: Vec::new(),
+        })
+        .collect()
+}
+
+/// The result struct of each stub reflection lists whose function `keep` accepts: `<name>_out`, a member per
+/// output.
+pub fn stub_structs(reflection: &Reflection, keep: impl Fn(&str) -> bool) -> Vec<Item> {
+    reflection
+        .stubs
+        .iter()
+        .filter(|s| keep(&s.function))
+        .map(|s| {
+            Item::Struct(Struct {
+                name: s.struct_name.clone(),
+                members: s.outputs.iter().map(|o| (ident(&o.name), Ty::of(o.ty))).collect(),
+                layout: None,
+            })
         })
         .collect()
 }
@@ -157,6 +178,7 @@ pub fn opacity_material(dag: &Dag, reflection: &Reflection, options: &MaterialOp
     }
     items.extend(tables);
     let needed = &contract.opacity_module.host_functions;
+    items.extend(stub_structs(reflection, |f| needed.iter().any(|n| n == f)));
     items.extend(host_functions(reflection).into_iter().filter(|f| needed.contains(&f.name)).map(Item::Extern));
     let files: Vec<&str> = subs.iter().flat_map(library::names_for).collect();
     for file in library::FILES.into_iter().filter(|f| files.contains(f)) {
@@ -174,6 +196,7 @@ pub fn material(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -
     items.extend(uniform_items(reflection));
     items.extend(texture_items(reflection));
     items.extend(nodes::table_items(dag));
+    items.extend(stub_structs(reflection, |_| true));
     items.extend(host_functions(reflection).into_iter().map(Item::Extern));
     items.extend(library::items_for(dag));
     items.push(Item::Function(eval_surface(dag, reflection, options)));

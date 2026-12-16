@@ -5,7 +5,7 @@ use shadewire_nodes::Index;
 use shadewire_nodes::document::{NodeDef, PortType};
 
 use super::catalog::{arg_names, category_for, is_shadewire_category, nodedef_for};
-use super::elements::{Source, compound_element, image_element, op_element};
+use super::elements::{Source, compound_element, image_element, op_element, stub_element};
 use super::patterns::Patterns;
 use super::plan::Plan;
 use super::values::value_text;
@@ -110,6 +110,35 @@ impl Patterns<'_> {
         self.nodes.push(op_element(&name, &category, nd, node.ty, &inputs));
         if is_shadewire_category(&category.name) {
             self.warn_shadewire(&category.name);
+        }
+        self.node_names.insert(id, name);
+        Ok(())
+    }
+
+    /// A host stub call as one node of the stub's nodedef, written at the first node reading it; every later node
+    /// with the same stub and arguments reads its output from that node.
+    pub(super) fn write_stub(&mut self, dag: &Dag, plan: &Plan, id: NodeId) -> Result<(), Error> {
+        let node = dag.node(id);
+        let NodeKind::Stub { stub, args, output } = &node.kind else { return Ok(()) };
+        let decl = &dag.stubs[*stub];
+        let name = match self.stub_calls.get(&(*stub, args.clone())) {
+            Some(name) => name.clone(),
+            None => {
+                let mut sources = Vec::with_capacity(args.len());
+                for arg in args {
+                    sources.push(self.source(dag, plan, *arg)?);
+                }
+                let name = self.node_name(node, &decl.name, id.index());
+                self.nodes.push(stub_element(&name, decl, &sources));
+                self.stub_calls.insert((*stub, args.clone()), name.clone());
+                if !self.stubs_written.contains(stub) {
+                    self.stubs_written.push(*stub);
+                }
+                name
+            }
+        };
+        if decl.outputs.len() > 1 {
+            self.node_outputs.insert(id, decl.outputs[*output].0.clone());
         }
         self.node_names.insert(id, name);
         Ok(())

@@ -3,6 +3,7 @@ pub mod contract;
 mod depends;
 pub mod live;
 mod params;
+mod stubs;
 mod textures;
 pub mod uniforms;
 
@@ -13,9 +14,10 @@ use serde::Serialize;
 use crate::{ClosureGraph, Dag, Error, NodeKind, Type, UiHints, Value, structure_hash};
 
 pub use context::{ContextEntry, ContextReflection, GeomPropReflection};
-pub use contract::{CONTRACT_VERSION, Contract, Coverage, HostFunction, OpacityModule};
+pub use contract::{CONTRACT_VERSION, Contract, Coverage, HostFunction, HostReturn, OpacityModule};
 pub use depends::FieldDepends;
 pub use params::ParamReflection;
+pub use stubs::{StubPort, StubReflection};
 pub use textures::TextureReflection;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -60,6 +62,9 @@ pub struct Reflection {
     pub group: u32,
     pub textures: Vec<TextureReflection>,
     pub context: ContextReflection,
+    /// The host stubs the code calls (`shadewire_stub_<name>`), in `Dag::stubs` order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stubs: Vec<StubReflection>,
     pub displacement: Option<String>,
     pub approximations: Vec<String>,
     /// The closure tree of a `surface` model; its field names are keys of `params`.
@@ -121,6 +126,7 @@ pub fn reflect(dag: &Dag, bindings: &BindingOptions, source: &SourceInfo) -> Res
         group: bindings.group,
         textures: textures::textures(dag, &live, first_texture),
         context: context::context(dag, &live)?,
+        stubs: stubs::stubs(dag, &live),
         displacement: None,
         approximations,
         closure: dag.surface.closure.clone(),

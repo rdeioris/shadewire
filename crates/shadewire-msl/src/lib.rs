@@ -221,6 +221,19 @@ mod tests {
     }
 
     #[test]
+    fn a_stub_is_declared_once_and_called_once_per_argument_list() {
+        let text = msl(&fixtures::stub_calls());
+        assert_eq!(text.matches("struct unreal_vt_env_out {").count(), 1, "{text}");
+        assert_eq!(
+            text.matches("unreal_vt_env_out shadewire_stub_unreal_vt_env(float3 position, float out_);\n").count(),
+            1,
+            "{text}"
+        );
+        let surface = text.split("shadewire_eval_surface(").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert_eq!(surface.matches("= shadewire_stub_unreal_vt_env(").count(), 2, "two argument lists:\n{text}");
+    }
+
+    #[test]
     fn structs_literals_and_bitcasts() {
         let text = msl(&fixtures::every_lobe());
         assert!(text.contains("return ShadewireBsdf{"), "{text}");

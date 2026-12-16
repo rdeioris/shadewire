@@ -14,7 +14,8 @@ pub fn node_kinds(dag: &Dag) -> Vec<ParamKind> {
         let kind = match &node.kind {
             NodeKind::Const(v) => ParamKind::Constant(v.clone()),
             NodeKind::Uniform { .. } => ParamKind::Uniform,
-            NodeKind::Context(_) | NodeKind::Sample { .. } => ParamKind::Varying,
+            // A stub's value is the host's: it may vary whatever its arguments.
+            NodeKind::Context(_) | NodeKind::Sample { .. } | NodeKind::Stub { .. } => ParamKind::Varying,
             NodeKind::Lookup { index, .. } if kinds[index.index()] == ParamKind::Varying => ParamKind::Varying,
             // A lookup at a uniform index: the optimizer folds one at a constant index.
             NodeKind::Lookup { .. } => ParamKind::Uniform,

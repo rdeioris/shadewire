@@ -1,7 +1,7 @@
 //! How many readers every written node has, and which constants may be written as the value of their only
 //! reader.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use shadewire::{Dag, NodeId, NodeKind};
 use shadewire_nodes::Index;
@@ -15,6 +15,8 @@ use super::shader::shader_reads;
 pub(crate) fn count_readers(dag: &Dag, index: &Index, plan: &mut Plan) {
     // (node read, whether that read is an input that may carry the node's value instead)
     let mut reads: Vec<(NodeId, bool)> = Vec::new();
+    // A stub call is written once for all the nodes with its stub and arguments: its arguments are read once.
+    let mut calls: HashSet<(usize, &[NodeId])> = HashSet::new();
     for (position, node) in dag.nodes.iter().enumerate() {
         if plan.interior.contains(&NodeId(position as u32)) {
             continue;
@@ -34,6 +36,11 @@ pub(crate) fn count_readers(dag: &Dag, index: &Index, plan: &mut Plan) {
                 reads.extend(grad.iter().flatten().map(|g| (*g, false)));
             }
             NodeKind::Lookup { index, .. } => reads.push((*index, false)),
+            NodeKind::Stub { stub, args, .. } => {
+                if calls.insert((*stub, args.as_slice())) {
+                    reads.extend(args.iter().map(|a| (*a, true)));
+                }
+            }
             NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_) => {}
         }
     }

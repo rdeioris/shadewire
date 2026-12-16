@@ -16,9 +16,12 @@
 //! | `time`, `frame` | `globals.time`, `f32(globals.frame_count)` (render/mesh_view_bindings.wesl:39, bevy_render globals.wesl) |
 //! | `transform_*` | `get_world_from_local` / `get_local_from_world` (mesh_functions.wesl:15, 25); Bevy has no model space apart from object space |
 //! | `geomprop_*` | the reflection's authored default, else zero (no mesh attribute plumbing) |
+//! | `shadewire_stub_*` | the stub's output defaults (Bevy has no implementation to call) |
 //!
 //! Anything else is `ShadewireError::UnsupportedHost` naming it.
 
+use shadewire::reflection::StubReflection;
+use shadewire::shader::names::ident;
 use shadewire::{HOST_PREFIX, Reflection, Type, Value};
 use shadewire_wgsl::{literal, wgsl_type};
 
@@ -187,6 +190,21 @@ fn read(out: &mut String, function: &str, ty: Type, init: Option<&Value>) {
     out.push_str(&format!("var<private> {var}: {ty}{start};\nfn {function}() -> {ty} {{ return {var}; }}\n"));
 }
 
+/// A stub returning its outputs' defaults.
+fn stub_defaults(stub: &StubReflection) -> String {
+    let params: Vec<String> = stub.inputs.iter().map(|p| format!("{}: {}", ident(&p.name), wgsl_type(p.ty))).collect();
+    let values: Vec<String> =
+        stub.outputs.iter().map(|o| literal(o.default.as_ref().expect("an output has a default"))).collect();
+    format!(
+        "fn {}({}) -> {} {{ return {}({}); }}\n",
+        stub.function,
+        params.join(", "),
+        stub.struct_name,
+        stub.struct_name,
+        values.join(", ")
+    )
+}
+
 /// The host for `reflection`, or an error naming every read Bevy cannot provide.
 pub fn host(reflection: &Reflection) -> Result<Host, ShadewireError> {
     let context = &reflection.context;
@@ -215,6 +233,9 @@ pub fn host(reflection: &Reflection) -> Result<Host, ShadewireError> {
             None => unsupported.push(format!("{HOST_PREFIX}{t}")),
         }
     }
+    for stub in &reflection.stubs {
+        declarations.push_str(&stub_defaults(stub));
+    }
     if !unsupported.is_empty() {
         return Err(ShadewireError::UnsupportedHost { names: unsupported });
     }
@@ -241,6 +262,7 @@ mod tests {
             group: 3,
             textures: Vec::new(),
             context,
+            stubs: Vec::new(),
             displacement: None,
             approximations: Vec::new(),
             closure: None,
@@ -344,6 +366,20 @@ mod tests {
         assert!(h.statements.contains(
             "shadewire_screen_tangent(shadewire_n0, in.world_position.xyz, vec2<f32>(shadewire_uv0.x, 1.0 - shadewire_uv0.y))"
         ));
+    }
+
+    #[test]
+    fn stubs_return_their_defaults() {
+        let dag = shadewire::shader::fixtures::stub_calls();
+        let h = host(&shadewire::shader::fixtures::reflection(&dag)).unwrap();
+        assert!(
+            h.declarations.contains(
+                "fn shadewire_stub_unreal_vt_env(position: vec3<f32>, out_: f32) -> unreal_vt_env_out { return \
+                 unreal_vt_env_out(vec3<f32>(0.5, 0.25, 0.125), 0.75, vec2<f32>(0.25, 0.5)); }"
+            ),
+            "{}",
+            h.declarations
+        );
     }
 
     #[test]

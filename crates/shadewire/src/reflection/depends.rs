@@ -21,10 +21,13 @@ pub struct FieldDepends {
     pub geomprops: Vec<String>,
     /// Space transforms the host supplies, as in `ContextReflection::transforms`.
     pub transforms: Vec<String>,
+    /// Host stubs called, by `StubDecl::name`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stubs: Vec<String>,
 }
 
 impl FieldDepends {
-    /// True when the field reads nothing the host provides: no uniform, texture, context read or transform.
+    /// True when the field reads nothing the host provides: no uniform, texture, context read, transform or stub.
     pub fn is_constant(&self) -> bool {
         *self == FieldDepends::default()
     }
@@ -63,6 +66,7 @@ pub fn depends(dag: &Dag, root: NodeId) -> FieldDepends {
             NodeKind::Op { op: Op::Transform { kind, from, to }, .. } => {
                 push(&mut out.transforms, transform_name(*kind, *from, *to))
             }
+            NodeKind::Stub { stub, .. } => push(&mut out.stubs, dag.stubs[*stub].name.clone()),
             NodeKind::Op { .. } | NodeKind::Lookup { .. } => {}
         }
         stack.extend(dag.args(id));
@@ -74,6 +78,7 @@ pub fn depends(dag: &Dag, root: NodeId) -> FieldDepends {
     out.globals.sort();
     out.geomprops.sort();
     out.transforms.sort();
+    out.stubs.sort();
     out
 }
 

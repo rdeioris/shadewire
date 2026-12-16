@@ -108,13 +108,16 @@ fn implicit_derivatives_are_what_the_other_variants_leave_out() {
     // sampling fixture does use them when asked, so those assertions have something to catch.
     let c = compile_fixture(&fixtures::gradient_sample(), &sandtable_options(true, false));
     assert!(c.code.contains(".Sample(") || c.code.contains("ddx("), "{}", c.code);
-    assert_validated("gradient_sample_implicit", crate::validate::check("gradient_sample_implicit", &c.code, &c.reflection));
+    assert_validated(
+        "gradient_sample_implicit",
+        crate::validate::check("gradient_sample_implicit", &c.code, &c.reflection),
+    );
 }
 
 #[test]
 fn host_derivatives_carry_a_scaled_uv_to_its_sample() {
-    use shadewire::*;
     use shadewire::shader::fixtures::add;
+    use shadewire::*;
     // uv × 4 sampled: the gradients are the uv's derivatives times 4, the V flipped.
     let mut dag = Dag::new("open_pbr_surface");
     let t = dag.add_texture(TextureDesc {
@@ -139,7 +142,12 @@ fn host_derivatives_carry_a_scaled_uv_to_its_sample() {
     assert!(text.contains("float2 n0 = shadewire_host_texcoord_0();"), "{text}");
     assert!(text.contains("n0_dx = shadewire_host_texcoord_0_dx();"), "{text}");
     assert!(text.contains("n0_dy = shadewire_host_texcoord_0_dy();"), "{text}");
-    assert!(text.contains(".SampleGrad(shadewire_s0, float2(n2.x, 1.0 - n2.y), float2(n2_dx.x, -n2_dx.y), float2(n2_dy.x, -n2_dy.y))"), "{text}");
+    assert!(
+        text.contains(
+            ".SampleGrad(shadewire_s0, float2(n2.x, 1.0 - n2.y), float2(n2_dx.x, -n2_dx.y), float2(n2_dy.x, -n2_dy.y))"
+        ),
+        "{text}"
+    );
     assert!(text.contains("Texture2D<float4> shadewire_t0;") && text.contains("SamplerState shadewire_s0;"), "{text}");
     assert!(!text.contains("register("), "{text}");
     assert_validated("scaled_uv_host", crate::validate::check_with_compute("scaled_uv_host", text, &c.reflection));
@@ -224,4 +232,33 @@ fn a_zero_layer_weight_skips_its_samples() {
     // Implicit derivatives do not survive a branch.
     let plain = compile_fixture(&dag, &sandtable_options(true, false));
     assert!(!plain.code.contains("!= 0.0) {"), "{}", plain.code);
+}
+
+#[test]
+fn a_stub_is_declared_once_and_called_once_per_argument_list() {
+    let dag = fixtures::stub_calls();
+    let source = shadewire::SourceInfo { source: "t".into(), mtlx_version: "1.39".into() };
+    let compiled = compile(&dag, &source, &CompileOptions::default()).unwrap();
+    let text = &compiled.code;
+    assert_eq!(text.matches("struct unreal_vt_env_out {").count(), 1, "{text}");
+    assert_eq!(
+        text.matches("unreal_vt_env_out shadewire_stub_unreal_vt_env(float3 position, float out_);\n").count(),
+        1,
+        "{text}"
+    );
+    let surface = text.split("shadewire_eval_surface() {").nth(1).unwrap().split("\n}\n").next().unwrap();
+    assert_eq!(surface.matches("= shadewire_stub_unreal_vt_env(").count(), 2, "two argument lists:\n{text}");
+    let opacity = compiled.opacity_code.as_deref().unwrap();
+    assert_eq!(opacity.matches("struct unreal_vt_env_out {").count(), 1, "{opacity}");
+    assert_eq!(opacity.matches("unreal_vt_env_out shadewire_stub_unreal_vt_env(").count(), 1, "{opacity}");
+    // The opacity module alone, with the host's definitions and a pixel shader reading both its entry points.
+    let stubs = fixtures::host_stub_text(&crate::Hlsl::default(), &compiled.reflection);
+    let whole = format!(
+        "{opacity}{stubs}\nfloat4 main() : SV_Target {{\n    \
+         return float4(shadewire_eval_opacity(), shadewire_eval_coverage(), 0.0, 1.0);\n}}\n"
+    );
+    let args = ["-T", "ps_6_0", "-E", "main", "-HV", "2021"];
+    let ran =
+        fixtures::run_tool("dxc", "stub_calls_opacity.hlsl", &whole, &args, &["-Fo", "{dir}/stub_calls_opacity.dxil"]);
+    assert_validated("stub_calls_opacity", ran);
 }

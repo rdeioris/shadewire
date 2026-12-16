@@ -84,3 +84,21 @@ fn compile_refuses_versions_glsl_lacks() {
     assert_eq!(Version::new(true, None), Version::Es(300));
     assert_eq!(Version::new(true, Some(310)).check(), Ok(Version::Es(310)));
 }
+
+#[test]
+fn a_stub_is_declared_once_and_called_once_per_argument_list() {
+    let dag = fixtures::stub_calls();
+    let r = reflection(&dag);
+    let text = print(&material(&dag, &r, &MaterialOptions::default()), Version::default());
+    assert_eq!(text.matches("struct unreal_vt_env_out {").count(), 1, "{text}");
+    assert_eq!(
+        text.matches("unreal_vt_env_out shadewire_stub_unreal_vt_env(vec3 position, float out_);\n").count(),
+        1,
+        "{text}"
+    );
+    let surface = text.split("shadewire_eval_surface() {").nth(1).unwrap().split("\n}\n").next().unwrap();
+    assert_eq!(surface.matches("= shadewire_stub_unreal_vt_env(").count(), 2, "two argument lists:\n{text}");
+    assert!(surface.contains("float n3 = n2_call.out_;"), "{text}");
+    let opacity = text.split("shadewire_eval_opacity() {").nth(1).unwrap().split("\n}\n").next().unwrap();
+    assert_eq!(opacity.matches("= shadewire_stub_unreal_vt_env(").count(), 1, "{text}");
+}

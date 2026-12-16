@@ -20,7 +20,7 @@ use shadewire_nodes::document::empty_document;
 use shadewire_nodes::library::standard;
 
 use catalog::is_shadewire_category;
-use elements::{Source, input};
+use elements::{Source, input, stub_nodedef};
 use names::{Names, sanitize_name};
 use patterns::write_patterns;
 use plan::plan;
@@ -68,6 +68,8 @@ pub fn from_ir(dag: &Dag, options: &WriteOptions) -> Result<Written, Error> {
     let shader_level = write_surface(dag, &index, &mut patterns, &mut names, &name, &shader_name)?;
     write_extra_fields(dag, &index, &mut patterns)?;
     let mut document = Element::new("materialx").attr("version", "1.39");
+    // The host stubs called, as nodedefs without implementation.
+    document.children.extend(patterns.stubs_written.iter().map(|s| stub_nodedef(&dag.stubs[*s])));
     let graph: Vec<Element> = patterns.inputs.iter().chain(&patterns.nodes).chain(&patterns.outputs).cloned().collect();
     let mut used: Vec<&str> = Vec::new();
     for tag in graph.iter().map(|e| e.tag.as_str()).filter(|tag| is_shadewire_category(tag)) {

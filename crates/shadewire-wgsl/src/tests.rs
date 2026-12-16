@@ -248,3 +248,27 @@ fn validates_checks_the_fragment_stage() {
 fn naga_validates_accepts_a_plain_function() {
     naga("fn f() -> f32 { return 1.0; }").unwrap();
 }
+
+#[test]
+fn a_stub_is_declared_once_and_called_once_per_argument_list() {
+    let dag = fixtures::stub_calls();
+    let compiled =
+        crate::compile(&dag, &SourceInfo { source: "t".into(), mtlx_version: "1.39".into() }, &Default::default())
+            .unwrap();
+    let (text, r) = (&compiled.code, &compiled.reflection);
+    // WGSL cannot declare a function without its body: the host defines it in the module, as its other functions.
+    assert!(!text.contains("fn shadewire_stub_"), "{text}");
+    assert_eq!(text.matches("struct unreal_vt_env_out {").count(), 1, "{text}");
+    assert!(
+        text.contains("struct unreal_vt_env_out {\n    basecolor: vec3<f32>,\n    out_: f32,\n    uv: vec2<f32>,\n}"),
+        "{text}"
+    );
+    let surface = text.split("fn shadewire_eval_surface()").nth(1).unwrap().split("\n}\n").next().unwrap();
+    assert_eq!(surface.matches("shadewire_stub_unreal_vt_env(").count(), 2, "two argument lists:\n{text}");
+    let opacity = text.split("fn shadewire_eval_opacity()").nth(1).unwrap().split("\n}\n").next().unwrap();
+    assert_eq!(opacity.matches("shadewire_stub_unreal_vt_env(").count(), 1, "{text}");
+    check(text, r).unwrap();
+    let opacity_code = compiled.opacity_code.as_deref().unwrap();
+    assert_eq!(opacity_code.matches("struct unreal_vt_env_out {").count(), 1, "{opacity_code}");
+    crate::validate::check_opacity(opacity_code, r).unwrap_or_else(|e| panic!("{e}"));
+}

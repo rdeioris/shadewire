@@ -15,6 +15,10 @@ pub struct TextureReflection {
     pub colorspace: Option<String>,
     pub address: [AddressMode; 2],
     pub filter: FilterMode,
+    /// A lookup of the texture has coordinates that depend on a host stub's output. With host derivatives a stub
+    /// output's derivative is zero, so the lookup's gradients miss the stub's part.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub derivative_through_stub: bool,
 }
 
 /// Textures a live Sample reads, as `Dag::textures` indices in ascending order.
@@ -35,6 +39,7 @@ fn used(dag: &Dag, live: &[bool]) -> Vec<usize> {
 /// Each used texture takes two bindings (texture, sampler) starting at `first`.
 pub fn textures(dag: &Dag, live: &[bool], first: u32) -> Vec<TextureReflection> {
     let mut out = Vec::new();
+    let through = super::stubs::derivative_through_stub(dag, live);
     for (slot, index) in used(dag, live).into_iter().enumerate() {
         let t = &dag.textures[index];
         out.push(TextureReflection {
@@ -45,6 +50,7 @@ pub fn textures(dag: &Dag, live: &[bool], first: u32) -> Vec<TextureReflection> 
             colorspace: t.colorspace.clone(),
             address: [t.address_u, t.address_v],
             filter: t.filter,
+            derivative_through_stub: through[index],
         });
     }
     out

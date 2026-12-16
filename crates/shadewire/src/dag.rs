@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::{Compound, Node, NodeId, NodeKind, Surface, Table, TextureDesc, UiHints, Value};
+use crate::{Compound, Node, NodeId, NodeKind, StubDecl, Surface, Table, TextureDesc, UiHints, Value};
 
 #[derive(Clone, Debug)]
 pub struct Dag {
@@ -8,6 +8,9 @@ pub struct Dag {
     pub textures: Vec<TextureDesc>,
     /// The constant arrays `NodeKind::Lookup` nodes read.
     pub tables: Vec<Table>,
+    /// The host functions `NodeKind::Stub` nodes call, one per distinct declaration. Like textures, a declaration
+    /// stays when the optimizer drops its last call; reflection and the back ends list only those called.
+    pub stubs: Vec<StubDecl>,
     pub surface: Surface,
     pub approximations: Vec<String>,
     /// `geompropvalue` defaults by property name; reflection reports them to the host.
@@ -24,6 +27,7 @@ impl Dag {
             nodes: Vec::new(),
             textures: Vec::new(),
             tables: Vec::new(),
+            stubs: Vec::new(),
             surface: Surface { model: model.to_string(), fields: Vec::new(), closure: None },
             approximations: Vec::new(),
             geomprop_defaults: BTreeMap::new(),
@@ -37,6 +41,18 @@ impl Dag {
         let id = NodeId(self.nodes.len() as u32);
         for arg in node_args(&node.kind) {
             assert!(arg.0 < id.0, "forward reference from {:?} to {:?}", id, arg);
+        }
+        if let NodeKind::Stub { stub, args, output } = &node.kind {
+            let decl = self.stubs.get(*stub).unwrap_or_else(|| panic!("{id:?} calls undeclared stub {stub}"));
+            assert_eq!(
+                args.len(),
+                decl.inputs.len(),
+                "{id:?}: stub {} takes {} arguments",
+                decl.name,
+                decl.inputs.len()
+            );
+            let ty = decl.outputs.get(*output).map(|o| o.1);
+            assert_eq!(ty, Some(node.ty), "{id:?}: stub {} has no output {output} of type {:?}", decl.name, node.ty);
         }
         self.nodes.push(node);
         id
@@ -59,6 +75,15 @@ impl Dag {
         self.textures.len() - 1
     }
 
+    /// Returns the index of an equal stub declaration, adding it if none exists.
+    pub fn add_stub(&mut self, stub: StubDecl) -> usize {
+        if let Some(index) = self.stubs.iter().position(|s| *s == stub) {
+            return index;
+        }
+        self.stubs.push(stub);
+        self.stubs.len() - 1
+    }
+
     /// Returns the index of an equal table, adding it if none exists.
     pub fn add_table(&mut self, table: Table) -> usize {
         if let Some(index) = self.tables.iter().position(|t| *t == table) {
@@ -69,10 +94,10 @@ impl Dag {
     }
 }
 
-/// The nodes a kind reads: the uv and gradients of a sample, the arguments of an op.
+/// The nodes a kind reads: the uv and gradients of a sample, the arguments of an op or a stub call.
 pub fn node_args(kind: &NodeKind) -> Vec<NodeId> {
     match kind {
-        NodeKind::Op { args, .. } => args.clone(),
+        NodeKind::Op { args, .. } | NodeKind::Stub { args, .. } => args.clone(),
         NodeKind::Sample { uv, grad: None, .. } => vec![*uv],
         NodeKind::Sample { uv, grad: Some([dx, dy]), .. } => vec![*uv, *dx, *dy],
         NodeKind::Lookup { index, .. } => vec![*index],

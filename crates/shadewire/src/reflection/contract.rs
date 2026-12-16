@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::depends::{FieldDepends, depends};
-use super::{ContextReflection, Reflection};
+use super::{ContextReflection, Reflection, StubPort, StubReflection};
 use crate::classify::node_kinds;
 use crate::opacity::{coverage_dag, has_transmission, opacity_dag};
 use crate::shader::names::{ident, struct_name};
@@ -31,7 +31,7 @@ pub struct Contract {
     pub fields: Vec<ContractParam>,
     /// The functions the generated code defines, each taking nothing.
     pub entry_points: EntryPoints,
-    /// Every `shadewire_host_*` function the code calls and the host defines, sorted by name.
+    /// Every `shadewire_host_*` and `shadewire_stub_*` function the code calls and the host defines, sorted by name.
     pub host_functions: Vec<HostFunction>,
     /// What `shadewire_eval_opacity()` returns: 1 opaque, 0 cut away, between them partly transparent.
     pub opacity: Coverage,
@@ -91,7 +91,22 @@ impl Default for Contract {
 pub struct HostFunction {
     pub name: String,
     pub params: Vec<ContractParam>,
-    pub returns: Type,
+    pub returns: HostReturn,
+}
+
+/// What a host function returns.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum HostReturn {
+    /// A value, serialized as its MaterialX type name (`"vector3"`).
+    Value(Type),
+    /// A struct the code declares, serialized as `{"struct": name, "fields": [...]}`: a stub's result
+    /// (`StubDecl::struct_name`), its members the stub's outputs in order.
+    Struct {
+        #[serde(rename = "struct")]
+        name: String,
+        fields: Vec<ContractParam>,
+    },
 }
 
 /// How an opacity-like value varies and what computing it reads.
@@ -110,10 +125,29 @@ pub struct Coverage {
 }
 
 /// The host functions the code calls, from what reflection lists: the context reads, the geomprops, the
-/// derivatives of the reads (with host derivatives) and the transforms.
-pub fn host_functions(context: &ContextReflection) -> Vec<HostFunction> {
+/// derivatives of the reads (with host derivatives), the transforms and the stubs.
+pub fn host_functions(reflection: &Reflection) -> Vec<HostFunction> {
+    let mut out = context_functions(&reflection.context);
+    out.extend(reflection.stubs.iter().map(stub_function));
+    out
+}
+
+/// `shadewire_stub_<name>(inputs) -> <name>_out`, its parameters and members named as the code names them.
+pub fn stub_function(stub: &StubReflection) -> HostFunction {
+    let param = |p: &StubPort| ContractParam { name: ident(&p.name), ty: p.ty };
+    HostFunction {
+        name: stub.function.clone(),
+        params: stub.inputs.iter().map(param).collect(),
+        returns: HostReturn::Struct {
+            name: stub.struct_name.clone(),
+            fields: stub.outputs.iter().map(|o| ContractParam { name: ident(&o.name), ty: o.ty }).collect(),
+        },
+    }
+}
+
+fn context_functions(context: &ContextReflection) -> Vec<HostFunction> {
     let mut out = Vec::new();
-    let read = |name: String, ty| HostFunction { name, params: Vec::new(), returns: ty };
+    let read = |name: String, ty| HostFunction { name, params: Vec::new(), returns: HostReturn::Value(ty) };
     for entry in context.varyings.iter().chain(&context.derived).chain(&context.globals) {
         out.push(read(format!("{HOST_PREFIX}{}", entry.name), entry.ty));
     }
@@ -129,7 +163,7 @@ pub fn host_functions(context: &ContextReflection) -> Vec<HostFunction> {
         out.push(HostFunction {
             name: format!("{HOST_PREFIX}{t}"),
             params: vec![ContractParam { name: "v".into(), ty: Type::Vector3 }],
-            returns: Type::Vector3,
+            returns: HostReturn::Value(Type::Vector3),
         });
     }
     out
@@ -168,17 +202,19 @@ fn coverage(sub: &Dag, reflection: &Reflection, all: &[HostFunction]) -> Coverag
             reads.extend([format!("{}_dx", d.name), format!("{}_dy", d.name)]);
         }
     }
+    let stubs: Vec<&str> =
+        reflection.stubs.iter().filter(|s| depends.stubs.contains(&s.name)).map(|s| s.function.as_str()).collect();
     let host_functions = all
         .iter()
         .map(|f| f.name.clone())
-        .filter(|n| reads.iter().any(|r| r == n.trim_start_matches(HOST_PREFIX)))
+        .filter(|n| reads.iter().any(|r| r == n.trim_start_matches(HOST_PREFIX)) || stubs.contains(&n.as_str()))
         .collect();
     Coverage { kind, value, host_functions, depends }
 }
 
 /// The contract of `dag` as `reflection` (its context complete) describes it.
 pub fn contract(dag: &Dag, reflection: &Reflection) -> Contract {
-    let mut host = host_functions(&reflection.context);
+    let mut host = host_functions(reflection);
     host.sort_by(|a, b| a.name.cmp(&b.name));
     let opacity = coverage(&opacity_dag(dag), reflection, &host);
     let coverage = coverage(&coverage_dag(dag), reflection, &host);

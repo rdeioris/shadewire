@@ -94,6 +94,52 @@ pub fn gradient_sample() -> Dag {
     dag
 }
 
+/// The stub [`stub_calls`] calls: an input and an output named after reserved words.
+pub fn stub_decl() -> StubDecl {
+    StubDecl {
+        name: "unreal_vt_env".into(),
+        inputs: vec![("position".into(), Type::Vector3), ("out".into(), Type::Float)],
+        outputs: vec![
+            ("basecolor".into(), Type::Color3, Value::Color3([0.5, 0.25, 0.125])),
+            ("out".into(), Type::Float, Value::Float(0.75)),
+            ("uv".into(), Type::Vector2, Value::Vector2([0.25, 0.5])),
+        ],
+        origin: "ND_unreal_vt_env".into(),
+    }
+}
+
+/// Host stub calls: three outputs of one call at the world position (one the coordinates of a texture lookup) and
+/// a second call at another position, whose output is the opacity.
+pub fn stub_calls() -> Dag {
+    let mut dag = Dag::new("open_pbr_surface");
+    let vt = dag.add_stub(stub_decl());
+    let texture = dag.add_texture(TextureDesc {
+        file: "a.png".into(),
+        colorspace: None,
+        address_u: AddressMode::Periodic,
+        address_v: AddressMode::Periodic,
+        filter: FilterMode::Linear,
+    });
+    let p = add(&mut dag, NodeKind::Context(ContextRead::Position(Space::World)), Type::Vector3);
+    let k = add(&mut dag, NodeKind::Uniform { name: "k".into(), value: Value::Float(2.0) }, Type::Float);
+    let call = |output| NodeKind::Stub { stub: vt, args: vec![p, k], output };
+    let color = add(&mut dag, call(0), Type::Color3);
+    let rough = add(&mut dag, call(1), Type::Float);
+    let uv = add(&mut dag, call(2), Type::Vector2);
+    let sample = add(&mut dag, NodeKind::Sample { texture, uv, default: Value::Float(0.0), grad: None }, Type::Float);
+    let p2 = add(&mut dag, NodeKind::Op { op: Op::Add, args: vec![p, p] }, Type::Vector3);
+    let opacity = add(&mut dag, NodeKind::Stub { stub: vt, args: vec![p2, k], output: 1 }, Type::Float);
+    for (name, ty, node) in [
+        ("base_color", Type::Color3, color),
+        ("specular_roughness", Type::Float, rough),
+        ("base_weight", Type::Float, sample),
+        ("geometry_opacity", Type::Float, opacity),
+    ] {
+        dag.surface.fields.push(SurfaceField { name: name.into(), ty, node });
+    }
+    dag
+}
+
 /// Every color, noise, normal, rotate and hextile op at every result width, so every support library file.
 pub fn library_ops() -> Dag {
     let mut dag = Dag::new("m");
@@ -317,20 +363,30 @@ pub fn all() -> Vec<(&'static str, Dag)> {
         ("every_lobe", every_lobe()),
         ("empty_closure", empty_closure()),
         ("mix_with_empty", mix_with_empty()),
+        ("stub_calls", stub_calls()),
     ]
 }
 
 /// Definitions of every host function the reflection lists, for a back end's tests to compile the code whole:
-/// reads return zero, transforms return their argument.
+/// reads return zero, transforms return their argument, stubs their defaults.
 pub fn host_stubs(reflection: &Reflection) -> Vec<crate::shader::Item> {
-    use crate::shader::{Expr, Item, Stmt};
+    use crate::shader::material::values::{cast, literal};
+    use crate::shader::{Expr, Item, Stmt, Ty};
     crate::shader::material::host_functions(reflection)
         .into_iter()
         .map(|mut f| {
-            let value = match f.params.first() {
-                Some((name, ty)) => Expr::name(name.clone(), ty.clone()),
-                None if f.ret.is_scalar() => zero_scalar(&f.ret),
-                None => Expr::construct(f.ret.clone(), vec![Expr::f32(0.0)]),
+            let stub = reflection.stubs.iter().find(|s| s.function == f.name);
+            let value = match (stub, f.params.first()) {
+                (Some(stub), _) => Expr::construct(
+                    f.ret.clone(),
+                    stub.outputs
+                        .iter()
+                        .map(|o| cast(literal(o.default.as_ref().expect("an output has a default")), &Ty::of(o.ty)))
+                        .collect(),
+                ),
+                (None, Some((name, ty))) => Expr::name(name.clone(), ty.clone()),
+                (None, None) if f.ret.is_scalar() => zero_scalar(&f.ret),
+                (None, None) => Expr::construct(f.ret.clone(), vec![Expr::f32(0.0)]),
             };
             f.body = vec![Stmt::Return(Some(value))];
             Item::Function(f)

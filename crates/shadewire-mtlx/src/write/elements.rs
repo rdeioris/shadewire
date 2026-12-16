@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use shadewire::{AddressMode, ContextRead, FilterMode, TextureDesc, Type, UiHints, Value};
+use shadewire::{AddressMode, ContextRead, FilterMode, StubDecl, TextureDesc, Type, UiHints, Value};
 use shadewire_nodes::document::{NodeDef, PortType};
 
 use super::catalog::Category;
@@ -194,6 +194,33 @@ pub fn compound_element(name: &str, nd: &NodeDef, inputs: &[(&str, Source)]) -> 
     for (input_name, source) in inputs {
         let input_type = port_type(nd, input_name).unwrap_or_default();
         element.push(input(input_name, &input_type, source));
+    }
+    element
+}
+
+/// A call of host stub `stub` (`<{stub.name} name type="multioutput" nodedef=...>` when it has several outputs),
+/// one input per argument.
+pub fn stub_element(name: &str, stub: &StubDecl, args: &[Source]) -> Element {
+    let ty = match stub.outputs.as_slice() {
+        [(_, only, _)] => only.mtlx_name(),
+        _ => "multioutput",
+    };
+    let mut element = Element::new(&stub.name).attr("name", name).attr("type", ty).attr("nodedef", &stub.origin);
+    for ((input_name, input_type), source) in stub.inputs.iter().zip(args) {
+        element.push(input(input_name, input_type.mtlx_name(), source));
+    }
+    element
+}
+
+/// The nodedef of a host stub, without implementation: its inputs, and its outputs with their defaults.
+pub fn stub_nodedef(stub: &StubDecl) -> Element {
+    let mut element = Element::new("nodedef").attr("name", &stub.origin).attr("node", &stub.name);
+    for (name, ty) in &stub.inputs {
+        element.push(Element::new("input").attr("name", name).attr("type", ty.mtlx_name()));
+    }
+    for (name, ty, value) in &stub.outputs {
+        let output = Element::new("output").attr("name", name).attr("type", ty.mtlx_name());
+        element.push(output.attr("default", value_text(value)));
     }
     element
 }
