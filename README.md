@@ -438,7 +438,9 @@ and lighting the model struct itself) reads `reflection.contract`:
   in declaration order, each `{name, type}` (the name as the code spells it).
 - `entry_points`: `shadewire_eval_surface() -> <struct>`, `shadewire_eval_opacity() -> f32` and
   `shadewire_eval_coverage() -> f32`.
-- `host_functions`: every `shadewire_host_*` function the code calls, sorted, each `{name, params, returns}`.
+- `host_functions`: every `shadewire_host_*` and `shadewire_stub_*` function the code calls, sorted, each
+  `{name, params, returns}`. `returns` is a type name, or for a stub `{struct, fields}`: the struct the code declares
+  and its members in order.
 - `opacity` and `coverage`: what the two scalar entry points return. `kind` is `opaque` (the constant 1), `constant`
   (`value`), `uniform` (from uniforms only, one value per draw) or `varying` (per fragment); `host_functions` lists
   the host functions each calls, and `depends` what it reads, as a field's `depends` does.
@@ -457,6 +459,18 @@ cutout field. Other models are opaque. Each library back end (WGSL, GLSL, HLSL, 
 module* (`Compiled::opacity_code`, the CLI's `--opacity-output`, C's `shadewire_compiled_opacity_code`): the two scalar entry points alone, with only the
 resources (at the material's bindings), tables, library code and host functions they need, for a depth, pick or
 shadow pass that defines only `opacity_module.host_functions`.
+
+**Host stubs.** A MaterialX node whose nodedef has no implementation is an error ("no implementation for ND_...")
+unless `IrOptions::stubs` is `Stubs::Host` (every such node, or only the node names it lists, a name ending in `*` a
+prefix; Python's `stubs=`, C's `stubs` and `stub_names`). Then the node is a call of a function the host defines:
+for a nodedef of node `probe`, the code declares the struct `probe_out` (a member per output) and calls
+`shadewire_stub_probe(inputs...)` once per distinct argument list, reading every output from that one result. In
+WGSL, which cannot declare a function without its body, the host defines it in the module as it does its
+`shadewire_host_*` functions. `reflection.stubs` lists each stub with its `inputs` and its `outputs` with their
+`default`, what MDL, Godot and the Blender builder, which cannot call host code, read instead (with a note in
+`approximations`). A stub is pure: the optimizer merges equal calls and drops unused ones but never evaluates one.
+With host derivatives a stub output's derivative is 0; a texture whose lookup coordinates depend on one has
+`derivative_through_stub` in `textures`. The MaterialX writer writes the nodedef, without implementation, and the call.
 
 **Coverage, for hashed transparency.** A surface that transmits light does not hide what is behind it, but dithered
 coverage can only draw it or not. `shadewire_eval_coverage()` is the opacity less what the dielectric base lets

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Host stubs.** A MaterialX node whose nodedef has no implementation can compile as a call of a function the host
+  defines, instead of failing with "no implementation for ND_...": `IrOptions::stubs` is `Stubs::Refuse` (the
+  default) or `Stubs::Host`, for every such node or only the node names listed (a name ending in `*` a prefix);
+  Python's `shadewire.mtlx.to_ir(stubs=True | [names])`, C's `stubs`, `stub_names` and `stub_name_count` in
+  `shadewire_mtlx_options`. In the IR the nodedef is a `StubDecl` in `Dag::stubs` (inputs, outputs with their
+  defaults) and each output read a `NodeKind::Stub` node; the optimizer merges equal reads and drops unused ones but
+  never folds one. WGSL, GLSL, HLSL and MSL declare the struct `<node>_out` and `shadewire_stub_<node>(inputs)` (WGSL
+  leaves the function to the host's module, as its host functions) and make one call per argument list, the opacity
+  and coverage entry points included. MDL, Godot, the Blender builder and Bevy read the outputs' defaults, the first
+  three with a note. `reflection.stubs` lists them, `contract.host_functions` has each function with a struct
+  `returns` (`HostReturn`), a field's `depends.stubs` the stubs it reads, and a texture looked up at coordinates
+  that depend on a stub output is `derivative_through_stub` (with host derivatives a stub output's derivative is 0).
+  The MaterialX writer writes the nodedef without implementation and the call; a nodedef output's `default` (or
+  `value`) is its default. The IR JSON has `stub` nodes and a `stubs` table.
 - **Host contract.** The reflection has a `contract`: a `version` (1; a host refuses one it does not know), the
   model and its struct's fields in order, the entry points, and every `shadewire_host_*` function the code calls
   with its signature. For renderers that splice the code into their own shader. See README, Host contract.
