@@ -9,7 +9,7 @@ use std::mem::MaybeUninit;
 use std::path::PathBuf;
 
 use shadewire_mtlx::Resolver;
-use shadewire_nodes::IrOptions;
+use shadewire_nodes::{IrOptions, Stubs};
 use shadewire_wgsl::CompileOptions;
 
 use crate::resolver::{resolver, shadewire_resolve_fn};
@@ -29,7 +29,14 @@ use crate::strings::{ArgError, opt_cstr, string_list};
 ///
 /// `distill` (true for any non-zero byte; false for a caller whose `struct_size` ends before it) distills a material
 /// that would open into a closure tree to `open_pbr_surface` when `models` accepts it (`IrOptions::distill`).
-/// `reserved2` fills the tail padding and must be zero. New fields are only appended at the end.
+/// `reserved2` fills the padding after it and must be zero.
+///
+/// `stubs` (true for any non-zero byte; false for a caller whose `struct_size` ends before it) compiles a node whose
+/// nodedef has no implementation as a call of the host function `shadewire_stub_<node>` (`IrOptions::stubs`,
+/// `Stubs::Host`) instead of failing with "no implementation for ND_...". `stub_names` NULL with `stub_name_count` 0
+/// accepts every such node; NULL with a non-zero count is an error; non-NULL is exactly `stub_name_count`
+/// NUL-terminated UTF-8 node names, a name ending in `*` a prefix. `reserved3` fills padding and must be zero. New
+/// fields are only appended at the end.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct shadewire_mtlx_options {
@@ -43,6 +50,10 @@ pub struct shadewire_mtlx_options {
     pub resolve_user_data: *mut c_void,
     pub distill: bool,
     pub reserved2: [u8; 7],
+    pub stubs: bool,
+    pub reserved3: [u8; 7],
+    pub stub_names: *const *const c_char,
+    pub stub_name_count: usize,
 }
 
 /// Options of a front end without includes (`shadewire_blender_to_ir`): the models the host accepts, the working
@@ -134,6 +145,10 @@ fn mtlx_defaults() -> shadewire_mtlx_options {
         resolve_user_data: std::ptr::null_mut(),
         distill: IrOptions::default().distill,
         reserved2: [0; 7],
+        stubs: false,
+        reserved3: [0; 7],
+        stub_names: std::ptr::null(),
+        stub_name_count: 0,
     }
 }
 
@@ -196,6 +211,18 @@ pub(crate) unsafe fn read_mtlx(ptr: *const shadewire_mtlx_options) -> Result<(Ir
         )
     }?;
     options.distill = unsafe { flag(&raw const (*raw).distill) };
+    if unsafe { flag(&raw const (*raw).stubs) } {
+        let names = unsafe { (&raw const (*raw).stub_names).read() };
+        let count = unsafe { (&raw const (*raw).stub_name_count).read() };
+        let listed = if !names.is_null() {
+            Some(unsafe { string_list(names, count, "stub name") }?.into_iter().map(String::from).collect())
+        } else if count > 0 {
+            return Err(ArgError(format!("stub_names is NULL but stub_name_count is {count}")));
+        } else {
+            None
+        };
+        options.stubs = Stubs::Host(listed);
+    }
     let resolve = unsafe { (&raw const (*raw).resolve).read() };
     let resolver = resolver(resolve, unsafe { (&raw const (*raw).resolve_user_data).read() });
     Ok((options, resolver))
@@ -376,9 +403,12 @@ mod tests {
         assert_eq!(offset_of!(shadewire_mtlx_options, reserved) + 7, offset_of!(shadewire_mtlx_options, resolve));
         let user_data_end = offset_of!(shadewire_mtlx_options, resolve_user_data) + size_of::<*mut c_void>();
         assert_eq!(offset_of!(shadewire_mtlx_options, distill), user_data_end);
-        assert_eq!(size_of::<shadewire_mtlx_options>(), offset_of!(shadewire_mtlx_options, reserved2) + 7);
+        assert_eq!(offset_of!(shadewire_mtlx_options, stubs), offset_of!(shadewire_mtlx_options, reserved2) + 7);
+        assert_eq!(offset_of!(shadewire_mtlx_options, stub_names), offset_of!(shadewire_mtlx_options, reserved3) + 7);
+        let count_end = offset_of!(shadewire_mtlx_options, stub_name_count) + size_of::<usize>();
+        assert_eq!(size_of::<shadewire_mtlx_options>(), count_end);
         #[cfg(target_pointer_width = "64")]
-        assert_eq!((size_of::<shadewire_compile_options>(), size_of::<shadewire_mtlx_options>()), (16, 64));
+        assert_eq!((size_of::<shadewire_compile_options>(), size_of::<shadewire_mtlx_options>()), (16, 88));
     }
 
     #[test]
@@ -387,7 +417,8 @@ mod tests {
         unsafe { m.as_mut_ptr().cast::<u8>().write_bytes(0xAA, size_of::<shadewire_mtlx_options>()) };
         unsafe { shadewire_mtlx_options_default(m.as_mut_ptr()) };
         let m = unsafe { m.assume_init() };
-        assert_eq!((m.reserved, m.reserved2), ([0; 7], [0; 7]));
+        assert_eq!((m.reserved, m.reserved2, m.reserved3), ([0; 7], [0; 7], [0; 7]));
+        assert!(!m.stubs && m.stub_names.is_null() && m.stub_name_count == 0);
     }
 
     /// Stores byte `value` in the bool at `offset`; the struct stays behind `MaybeUninit`, so no invalid `bool` exists.
@@ -600,6 +631,23 @@ mod tests {
         o.distill = true;
         o.struct_size = offset_of!(shadewire_ir_options, distill) as u32;
         assert!(!unsafe { read_ir_options(&o) }.unwrap().distill, "beyond struct_size: false");
+    }
+
+    #[test]
+    fn stubs_are_read_and_an_old_caller_without_them_refuses() {
+        let mut m = mtlx_default_struct();
+        assert_eq!(unsafe { read_mtlx(&m) }.unwrap().0.stubs, Stubs::Refuse);
+        m.stubs = true;
+        assert_eq!(unsafe { read_mtlx(&m) }.unwrap().0.stubs, Stubs::Host(None));
+        let prefix = CString::new("unreal_vt_*").unwrap();
+        let list = [prefix.as_ptr()];
+        m.stub_names = list.as_ptr();
+        m.stub_name_count = 1;
+        assert_eq!(unsafe { read_mtlx(&m) }.unwrap().0.stubs, Stubs::Host(Some(vec!["unreal_vt_*".to_string()])));
+        m.stub_names = std::ptr::null();
+        assert!(unsafe { read_mtlx(&m) }.unwrap_err().0.contains("stub_names is NULL"));
+        m.struct_size = offset_of!(shadewire_mtlx_options, stubs) as u32;
+        assert_eq!(unsafe { read_mtlx(&m) }.unwrap().0.stubs, Stubs::Refuse, "beyond struct_size: refused");
     }
 
     #[test]

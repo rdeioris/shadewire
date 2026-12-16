@@ -18,7 +18,7 @@ use pyo3::prelude::*;
 use shadewire::shader::CompileOptions;
 use shadewire::{Dag, SourceInfo, model_struct_name};
 use shadewire_mtlx::{Resolved, Resolver};
-use shadewire_nodes::IrOptions;
+use shadewire_nodes::{IrOptions, Stubs};
 
 create_exception!(shadewire, ShadewireError, PyException, "A document Shadewire cannot read or compile.");
 
@@ -122,9 +122,12 @@ fn resolver(callable: Option<Py<PyAny>>) -> Resolver {
 /// caller accepts (None: `open_pbr_surface`, `standard_surface`, `gltf_pbr`, `surface_unlit`; add `surface` for
 /// closure trees, which also opens the named models not listed); `values_as_uniforms` keeps authored values as
 /// uniforms (False bakes them in, so the optimizer can prune by them); `distill` makes a material that would open
-/// into a closure tree an `open_pbr_surface` computed from its lobes, when `models` accepts that model.
+/// into a closure tree an `open_pbr_surface` computed from its lobes, when `models` accepts that model. `stubs`
+/// governs a node whose nodedef has no implementation: False refuses it (the default), True compiles every such node
+/// as a call of the host function `shadewire_stub_<node>`, a list of node names (a name ending in `*` a prefix)
+/// only the nodes it names.
 #[pyfunction]
-#[pyo3(signature = (text, location=None, material=None, models=None, working_colorspace=None, values_as_uniforms=true, resolver=None, distill=false))]
+#[pyo3(signature = (text, location=None, material=None, models=None, working_colorspace=None, values_as_uniforms=true, resolver=None, distill=false, stubs=StubsArg::Flag(false)))]
 #[allow(clippy::too_many_arguments)]
 fn to_ir(
     py: Python<'_>,
@@ -136,8 +139,9 @@ fn to_ir(
     values_as_uniforms: bool,
     resolver: Option<Py<PyAny>>,
     distill: bool,
+    stubs: StubsArg,
 ) -> PyResult<PyIr> {
-    let mut options = IrOptions { values_as_uniforms, distill, ..IrOptions::default() };
+    let mut options = IrOptions { values_as_uniforms, distill, stubs: stubs.into(), ..IrOptions::default() };
     if let Some(models) = models {
         options.models = models;
     }
@@ -149,6 +153,23 @@ fn to_ir(
         .detach(|| shadewire_mtlx::to_ir(&text, location.as_deref(), material.as_deref(), &options, &resolver))
         .map_err(error)?;
     Ok(PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings })
+}
+
+/// `to_ir`'s `stubs`: a flag, or the node names accepted.
+#[derive(FromPyObject)]
+enum StubsArg {
+    Flag(bool),
+    Names(Vec<String>),
+}
+
+impl From<StubsArg> for Stubs {
+    fn from(arg: StubsArg) -> Stubs {
+        match arg {
+            StubsArg::Flag(false) => Stubs::Refuse,
+            StubsArg::Flag(true) => Stubs::Host(None),
+            StubsArg::Names(names) => Stubs::Host(Some(names)),
+        }
+    }
 }
 
 /// The names of a MaterialX document's materials, in document order. `location` and `resolver` as `to_ir`'s.

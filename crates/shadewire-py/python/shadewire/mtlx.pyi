@@ -1,6 +1,6 @@
 """The MaterialX front end (the Rust crate `shadewire_mtlx`)."""
 
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import Ir
 
@@ -17,6 +17,7 @@ def to_ir(
     values_as_uniforms: bool = True,
     resolver: Optional[Resolver] = None,
     distill: bool = False,
+    stubs: Union[bool, Sequence[str]] = False,
 ) -> Ir: ...
 def material_names(
     text: str, location: Optional[str] = None, resolver: Optional[Resolver] = None

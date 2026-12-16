@@ -214,7 +214,14 @@ typedef void (*shadewire_resolve_fn)(void *user_data,
 //
 // `distill` (true for any non-zero byte; false for a caller whose `struct_size` ends before it) distills a material
 // that would open into a closure tree to `open_pbr_surface` when `models` accepts it (`IrOptions::distill`).
-// `reserved2` fills the tail padding and must be zero. New fields are only appended at the end.
+// `reserved2` fills the padding after it and must be zero.
+//
+// `stubs` (true for any non-zero byte; false for a caller whose `struct_size` ends before it) compiles a node whose
+// nodedef has no implementation as a call of the host function `shadewire_stub_<node>` (`IrOptions::stubs`,
+// `Stubs::Host`) instead of failing with "no implementation for ND_...". `stub_names` NULL with `stub_name_count` 0
+// accepts every such node; NULL with a non-zero count is an error; non-NULL is exactly `stub_name_count`
+// NUL-terminated UTF-8 node names, a name ending in `*` a prefix. `reserved3` fills padding and must be zero. New
+// fields are only appended at the end.
 typedef struct shadewire_mtlx_options {
   uint32_t struct_size;
   const char *const *models;
@@ -226,6 +233,10 @@ typedef struct shadewire_mtlx_options {
   void *resolve_user_data;
   bool distill;
   uint8_t reserved2[7];
+  bool stubs;
+  uint8_t reserved3[7];
+  const char *const *stub_names;
+  size_t stub_name_count;
 } shadewire_mtlx_options;
 
 // Which language `shadewire_target.kind` selects. Passed in from C, so a plain `u32`.

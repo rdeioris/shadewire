@@ -126,3 +126,26 @@ def test_opacity_module_and_contract():
     assert contract["opacity"]["kind"] == "opaque"
     assert "fn shadewire_eval_opacity() -> f32" in compiled.opacity_code
     assert "shadewire_eval_surface" not in compiled.opacity_code
+
+
+STUB = """<materialx version="1.39">
+  <nodedef name="ND_probe" node="probe">
+    <input name="position" type="vector3" />
+    <output name="color" type="color3" default="0.25, 0.5, 0.75" />
+  </nodedef>
+  <position name="p" type="vector3" />
+  <probe name="pr" type="color3"><input name="position" type="vector3" nodename="p" /></probe>
+  <surface_unlit name="s" type="surfaceshader"><input name="emission_color" type="color3" nodename="pr" /></surface_unlit>
+  <surfacematerial name="m" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s" /></surfacematerial>
+</materialx>"""
+
+
+def test_stubs_are_refused_unless_asked_for():
+    with pytest.raises(shadewire.ShadewireError, match="no implementation for ND_probe"):
+        mtlx.to_ir(STUB)
+    with pytest.raises(shadewire.ShadewireError):
+        mtlx.to_ir(STUB, stubs=["other_*"])
+    for stubs in [True, ["probe"], ["pro*"]]:
+        compiled = shadewire.wgsl.compile(mtlx.to_ir(STUB, stubs=stubs))
+        assert compiled.reflection["stubs"][0]["function"] == "shadewire_stub_probe"
+        assert "shadewire_stub_probe(" in compiled.code
