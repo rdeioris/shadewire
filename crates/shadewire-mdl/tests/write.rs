@@ -334,3 +334,35 @@ fn authored_names_never_meet_the_writers_own() {
         read_back(&out.code, &name);
     }
 }
+
+/// An unlit material whose emission color is a host stub's output.
+const STUB: &str = r#"<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodedef name="ND_probe" node="probe">
+    <input name="position" type="vector3" />
+    <output name="color" type="color3" default="0.25, 0.5, 0.75" />
+    <output name="weight" type="float" default="0.5" />
+  </nodedef>
+  <position name="p" type="vector3" />
+  <probe name="pr" type="multioutput"><input name="position" type="vector3" nodename="p" /></probe>
+  <surface_unlit name="s" type="surfaceshader">
+    <input name="emission_color" type="color3" nodename="pr" output="color" />
+    <input name="emission" type="float" nodename="pr" output="weight" />
+  </surface_unlit>
+  <surfacematerial name="m" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s" /></surfacematerial>
+</materialx>
+"#;
+
+#[test]
+fn a_host_stub_reads_its_defaults_with_a_warning() {
+    let options = IrOptions { stubs: shadewire_nodes::Stubs::Host(None), ..IrOptions::with_models(&LOBE_MODELS) };
+    let ir = shadewire_mtlx::to_ir(STUB, None, None, &options, &shadewire_mtlx::Resolver::default()).unwrap();
+    let out = write(&ir, "m");
+    assert!(!out.code.contains("stub"), "{}", out.code);
+    assert!(out.reflection.stubs.is_empty());
+    assert_eq!(
+        out.reflection.approximations.iter().filter(|a| a.contains("host stub probe")).collect::<Vec<_>>(),
+        ["mdl: host stub probe (ND_probe) reads its defaults: this target cannot call host code"]
+    );
+    assert_mdlc(&out.code, "host_stub");
+}

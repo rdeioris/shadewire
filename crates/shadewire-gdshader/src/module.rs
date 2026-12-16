@@ -1,6 +1,7 @@
 use shadewire::reflection::contract::{EVAL_COVERAGE, EVAL_OPACITY};
 use shadewire::shader::names::struct_name;
 use shadewire::shader::{CompileOptions, Item, lower};
+use shadewire::stub::stubs_as_defaults;
 use shadewire::{AddressMode, Dag, Error, SourceInfo};
 
 use crate::context::{context, host_members};
@@ -30,7 +31,9 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &GdshaderOptions) -> Res
         host_derivatives: false,
         explicit_bindings: true,
     };
-    let (mut module, mut reflection, dag) = lower(dag, source, &shared)?;
+    // A Godot shader is the whole program: no host defines a stub, which reads its defaults.
+    let (dag, stub_notes) = stubs_as_defaults(dag);
+    let (mut module, mut reflection, dag) = lower(&dag, source, &shared)?;
     // Godot draws its own depth and shadow passes from ALPHA: the opacity entry points are a library host's.
     module.items.retain(|item| !matches!(item, Item::Function(f) if f.name == EVAL_OPACITY || f.name == EVAL_COVERAGE));
     limits::check_textures(reflection.textures.len(), options.max_textures)?;
@@ -67,7 +70,8 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &GdshaderOptions) -> Res
     let mut code = parts.join("\n\n");
     code.push('\n');
 
-    let mut notes = ctx.approximations;
+    let mut notes: Vec<String> = stub_notes.into_iter().map(|n| format!("godot: {n}")).collect();
+    notes.extend(ctx.approximations);
     notes.extend(mapping.approximations);
     for t in &reflection.textures {
         if repeats(t) && t.address.iter().any(|a| matches!(a, AddressMode::Clamp | AddressMode::Constant)) {

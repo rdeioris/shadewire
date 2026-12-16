@@ -308,6 +308,11 @@ class Builder:
             out = [self.lerp(d, o, inside) for d, o in zip(default, out)]
         return out
 
+    def stub_node(self, node, width):
+        """A host stub's output: Blender cannot call host code, so it reads the output's default."""
+        self.warn(f"host stub {node.get('name', '')} reads its defaults: Blender cannot call host code")
+        return self.widen(constant(node), width)
+
     def lookup_node(self, node, width):
         """A table read at a run-time index (a hand-written noise's permutation table): the table as an N x 1 float
         image, one texel an entry, read with Closest interpolation at the texel of the index, truncated toward zero
@@ -1190,6 +1195,7 @@ NODE_KINDS = {
     "sample": Builder.sample_node,
     "op": Builder.op_node,
     "lookup": Builder.lookup_node,
+    "stub": Builder.stub_node,
 }
 
 CONTEXT_READS = {

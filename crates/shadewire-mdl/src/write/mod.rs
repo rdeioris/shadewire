@@ -49,7 +49,12 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &MdlOptions) -> Result<C
     }
     let shared =
         CompileOptions { flip_v: false, implicit_derivatives: false, optimize: options.optimize, ..Default::default() };
-    let (_, mut reflection, dag) = lower(dag, source, &shared)?;
+    // An MDL module has no host to call: a stub reads its defaults.
+    let (dag, stub_notes) = shadewire::stub::stubs_as_defaults(dag);
+    let (_, mut reflection, dag) = lower(&dag, source, &shared)?;
+    for note in stub_notes {
+        reflection.approximations.push(format!("mdl: {note}"));
+    }
     let (module, params) = module::build(&dag, &mut reflection);
     let (lets, material) = match &dag.surface.closure {
         None => unlit(&dag, &mut reflection),

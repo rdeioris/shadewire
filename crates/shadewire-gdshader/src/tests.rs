@@ -420,3 +420,34 @@ fn ui_limits_become_ranges_and_folders_groups() {
     assert!(code.contains("group_uniforms float_;\nuniform float coat : hint_range(0.0, 1.0) = 0.1;\n"), "{code}");
     assert!(code.contains("group_uniforms;\n"), "{code}");
 }
+
+#[test]
+fn a_host_stub_reads_its_defaults_with_a_warning() {
+    let text = r#"<materialx version="1.39">
+      <nodedef name="ND_probe" node="probe">
+        <input name="position" type="vector3" />
+        <output name="color" type="color3" default="0.25, 0.5, 0.75" />
+        <output name="rough" type="float" default="0.5" />
+      </nodedef>
+      <position name="p" type="vector3" />
+      <probe name="pr" type="multioutput"><input name="position" type="vector3" nodename="p" /></probe>
+      <gltf_pbr name="SR" type="surfaceshader">
+        <input name="base_color" type="color3" nodename="pr" output="color" />
+        <input name="roughness" type="float" nodename="pr" output="rough" />
+      </gltf_pbr>
+      <surfacematerial name="M" type="material"><input name="surfaceshader" type="surfaceshader" nodename="SR" /></surfacematerial>
+    </materialx>"#;
+    let options = IrOptions { stubs: shadewire_nodes::Stubs::Host(None), ..options(&MODELS, true) };
+    let ir = to_ir(text, None, None, &options, &Resolver::default()).unwrap();
+    let out = compile(&ir.dag, &ir.source, &GdshaderOptions::default()).unwrap();
+    write_out("host_stub", &out.code);
+    assert!(!out.code.contains("shadewire_stub_"), "{}", out.code);
+    assert!(out.reflection.stubs.is_empty());
+    assert!(
+        out.reflection.approximations.contains(
+            &"godot: host stub probe (ND_probe) reads its defaults: this target cannot call host code".into()
+        ),
+        "{:?}",
+        out.reflection.approximations
+    );
+}
