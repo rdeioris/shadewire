@@ -18,6 +18,14 @@ UnrealEditor-Cmd MyProject.uproject -run=ShadewireExport -folder=/Game/Materials
 `-materials=/Game/A.A,/Game/B.B` names materials instead of a folder; `-format` is `json`, `mtlx` or `mdl`; `-lobes`
 writes MaterialX as a closure tree instead of `open_pbr_surface`; `-notextures` skips the texture files.
 
+A landscape material reads its paint layers' weights as the geomprops `landscape_layer_<name>`, which the renderer
+answers. `-layers=<folder>` names a layer export instead (the folder `ExportLandscapeLayers` writes, with its
+`landscape.json`): its images are copied beside the document into `<Material>_layers`, and the weights read them at
+texture coordinate 0, the landscape's own coordinates, so the MaterialX file stands alone. MaterialX also gets what
+a material writes into runtime virtual textures, each linked input of its Runtime Virtual Texture Output as a
+nodegraph output `rvt_<input>` (`rvt_basecolor`, `rvt_worldheight`, ...): what a renderer answers other materials'
+virtual texture samples with.
+
 ## USD export
 
 With the plugin enabled, Unreal's own USD level export (File > Export All / Export Selected to `.usd`, or a Python

@@ -28,6 +28,13 @@ struct FShadewireExportOptions
 	bool bTextures = true;
 	/** MaterialX: open the material into its closure tree instead of `open_pbr_surface`. */
 	bool bLobes = false;
+	/**
+	 * A landscape layer export (UShadewireLandscapeLibrary::ExportLandscapeLayers: the folder of its
+	 * `landscape.json`), or empty. When set, its images are copied beside the file into `<BaseName>_layers`, and the
+	 * material's landscape layer weights read them at texture coordinate 0 instead of the geomprops
+	 * `landscape_layer_<name>`, so the document needs no host for them.
+	 */
+	FString LandscapeLayersDir;
 };
 
 struct FShadewireExportResult

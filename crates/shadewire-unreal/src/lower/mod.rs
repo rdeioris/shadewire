@@ -50,6 +50,8 @@ pub struct Lowerer<'a> {
     /// `(frame, expression, output, on top of a layering)` to the Substrate closure tree it lowered to.
     trees: HashMap<(usize, String, usize, bool), substrate::Tree>,
     pub warnings: Vec<String>,
+    /// The landscape's paint layers as images: when set, a layer's weight is read from its image, not a geomprop.
+    pub landscape_layers: Option<landscape::LandscapeLayers>,
 }
 
 /// The vector type with `n` components, a float for one.
@@ -84,6 +86,7 @@ impl<'a> Lowerer<'a> {
             in_progress: HashSet::new(),
             uniforms: HashMap::new(),
             trees: HashMap::new(),
+            landscape_layers: None,
             warnings: Vec::new(),
         }
     }
@@ -499,23 +502,42 @@ pub fn lower_with(
     options: &IrOptions,
     extras: Extras,
 ) -> Result<MaterialIr, Error> {
+    lower_with_layers(doc, material, options, extras, None)
+}
+
+/// [`lower_with`], reading the landscape's paint layers from `layers`' images when given (see
+/// `crate::to_ir_with_layers`).
+pub fn lower_with_layers(
+    doc: &Document,
+    material: &Material,
+    options: &IrOptions,
+    extras: Extras,
+    layers: Option<&landscape::LandscapeLayers>,
+) -> Result<MaterialIr, Error> {
     std::thread::scope(|threads| {
         let builder = std::thread::Builder::new().name("shadewire-unreal".to_string()).stack_size(STACK_BYTES);
-        match builder.spawn_scoped(threads, || lower_here(doc, material, options, extras)) {
+        match builder.spawn_scoped(threads, || lower_here(doc, material, options, extras, layers)) {
             Ok(handle) => match handle.join() {
                 Ok(result) => result,
                 Err(panic) => std::panic::resume_unwind(panic),
             },
-            Err(_) => lower_here(doc, material, options, extras),
+            Err(_) => lower_here(doc, material, options, extras, layers),
         }
     })
 }
 
-fn lower_here(doc: &Document, material: &Material, options: &IrOptions, extras: Extras) -> Result<MaterialIr, Error> {
+fn lower_here(
+    doc: &Document,
+    material: &Material,
+    options: &IrOptions,
+    extras: Extras,
+    layers: Option<&landscape::LandscapeLayers>,
+) -> Result<MaterialIr, Error> {
     let (base, params, mut warnings) = params::resolve(doc, material)?;
     let synthetic = Synthetic::new();
     let e = Elaborator::standalone(&synthetic, options);
-    let l = Lowerer::new(e, doc, base, params);
+    let mut l = Lowerer::new(e, doc, base, params);
+    l.landscape_layers = layers.cloned();
     let (dag, mut lowered) = surface::finish(l, base, extras)?;
     warnings.append(&mut lowered);
     let source = SourceInfo { source: "unreal".to_string(), mtlx_version: doc.producer.clone() };

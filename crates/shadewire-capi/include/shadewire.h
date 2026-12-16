@@ -9,6 +9,15 @@
 // The version of the document `shadewire_ir_json` writes (its `version` field).
 #define SHADEWIRE_IR_FORMAT_VERSION 1
 
+// `shadewire_unreal_to_ir_with`'s `extras` bit: the material's AmbientOcclusion pin, when linked, as one more
+// surface field `occlusion` (a float, clamped to 0..1).
+#define SHADEWIRE_UNREAL_OCCLUSION 1
+
+// `shadewire_unreal_to_ir_with`'s `extras` bit: what the material writes into runtime virtual textures, each linked
+// input of its Runtime Virtual Texture Output as a surface field `rvt_<input>` (`rvt_basecolor`, `rvt_worldheight`,
+// ...), which `shadewire_ir_to_mtlx` writes as nodegraph outputs of those names.
+#define SHADEWIRE_UNREAL_VIRTUAL_TEXTURE_OUTPUT 2
+
 // The major version of the header; compare with `shadewire_version() >> 16` to check the library.
 #define SHADEWIRE_VERSION_MAJOR 0
 
@@ -1012,6 +1021,27 @@ shadewire_status shadewire_unreal_to_ir(const char *text,
                                         const struct shadewire_ir_options *options,
                                         struct shadewire_ir **out,
                                         struct shadewire_error **error);
+
+// As `shadewire_unreal_to_ir`, with the surface fields the `extras` bits (`SHADEWIRE_UNREAL_*`) ask for and,
+// when `landscape` is not NULL, the landscape's paint layers read from their images instead of the geomprops
+// `landscape_layer_<name>`. `landscape` is the `landscape.json` the plugin's layer export writes (`landscape_len`
+// bytes of UTF-8, not NUL-terminated); `layers_folder` (NULL for none) is the folder its images are referenced
+// under, `/`-separated (`"layers"` makes `layers/Grass.png`). Unknown `extras` bits are SHADEWIRE_ERROR_ARGUMENT.
+// `*out` is written only on success.
+//
+// # Safety
+// As `shadewire_unreal_to_ir`; `landscape` NULL or holding `landscape_len` readable bytes, `layers_folder` NULL or
+// NUL-terminated.
+shadewire_status shadewire_unreal_to_ir_with(const char *text,
+                                             size_t len,
+                                             const char *material,
+                                             const struct shadewire_ir_options *options,
+                                             uint32_t extras,
+                                             const char *landscape,
+                                             size_t landscape_len,
+                                             const char *layers_folder,
+                                             struct shadewire_ir **out,
+                                             struct shadewire_error **error);
 
 // The names of an Unreal graph document's materials, in document order, written to `out`. `text` and `len` as
 // `shadewire_unreal_to_ir`. `*out` is written only on success.

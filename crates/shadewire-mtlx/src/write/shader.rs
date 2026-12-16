@@ -2,7 +2,9 @@
 //! `surface` node, each input with what it reads. A value input a reader would default to the same node is left
 //! out.
 
-use shadewire::{ClosureGraph, ClosureNode, ClosureType, Dag, Error, Location, NodeId, NodeKind, Type, Value};
+use shadewire::{
+    ClosureGraph, ClosureNode, ClosureType, Dag, Error, Location, NodeId, NodeKind, SurfaceField, Type, Value,
+};
 use shadewire_nodes::Index;
 use shadewire_nodes::document::{Node, NodeDef, PortDef, PortType};
 use shadewire_nodes::elaborate::defaults::geomprop_read;
@@ -34,7 +36,14 @@ pub struct ShaderNode {
 pub fn shader_nodes(dag: &Dag, index: &Index) -> Result<Vec<ShaderNode>, Error> {
     let Some(closure) = &dag.surface.closure else {
         let nd = nodedef(index, &dag.surface.model, PortType::SurfaceShader)?;
-        let pairs: Vec<(&str, &str)> = dag.surface.fields.iter().map(|f| (f.name.as_str(), f.name.as_str())).collect();
+        // Only the fields the model declares: the rest are written as nodegraph outputs (`extra_fields`).
+        let pairs: Vec<(&str, &str)> = dag
+            .surface
+            .fields
+            .iter()
+            .filter(|f| nd.inputs.iter().any(|p| p.name == f.name))
+            .map(|f| (f.name.as_str(), f.name.as_str()))
+            .collect();
         let inputs = value_inputs(dag, index, nd, &pairs);
         return Ok(vec![ShaderNode { category: dag.surface.model.clone(), ty: "surfaceshader".into(), inputs }]);
     };
@@ -68,11 +77,45 @@ pub fn shader_nodes(dag: &Dag, index: &Index) -> Result<Vec<ShaderNode>, Error> 
     Ok(nodes)
 }
 
-/// Every dag node the shader level reads, once per read: what `Patterns::reach` is asked for.
+/// Every dag node the shader level reads, once per read, then the extra fields' nodes: what `Patterns::reach` is
+/// asked for.
 pub fn shader_reads(dag: &Dag, index: &Index) -> Vec<NodeId> {
     let nodes = shader_nodes(dag, index).unwrap_or_default();
     let reads = nodes.into_iter().flat_map(|n| n.inputs);
-    reads.filter_map(|(_, _, read)| if let Read::Field { node, .. } = read { Some(node) } else { None }).collect()
+    let mut ids: Vec<NodeId> =
+        reads.filter_map(|(_, _, read)| if let Read::Field { node, .. } = read { Some(node) } else { None }).collect();
+    ids.extend(extra_fields(dag, index).into_iter().map(|f| f.node));
+    ids
+}
+
+/// The surface fields no shader-level input stands for (a front end's extras, such as an `occlusion` field or what
+/// a material writes into a runtime virtual texture), in field order: written as nodegraph outputs of their own
+/// names, so a reader that knows them finds them.
+pub fn extra_fields<'a>(dag: &'a Dag, index: &Index) -> Vec<&'a SurfaceField> {
+    let mut known: Vec<&str> = Vec::new();
+    match &dag.surface.closure {
+        None => {
+            if let Ok(nd) = nodedef(index, &dag.surface.model, PortType::SurfaceShader) {
+                known.extend(nd.inputs.iter().map(|p| p.name.as_str()));
+            }
+        }
+        Some(closure) => {
+            if let Ok(nd) = nodedef(index, "surface", PortType::SurfaceShader) {
+                known.extend(nd.inputs.iter().map(|p| p.name.as_str()));
+            }
+            known.extend(closure.opacity.as_deref());
+            for node in &closure.nodes {
+                match node {
+                    ClosureNode::Lobe { inputs, .. } => known.extend(inputs.values().map(String::as_str)),
+                    ClosureNode::Mix { mix: field, .. } | ClosureNode::Multiply { in2: field, .. } => {
+                        known.push(field.as_str())
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    dag.surface.fields.iter().filter(|f| !known.contains(&f.name.as_str())).collect()
 }
 
 /// Input `name` reading closure node `id` (at shader-level node `positions[id]`); none for the empty closure.

@@ -3,10 +3,11 @@
     python unreal/stage_library.py [--no-build]
 
 Copies crates/shadewire-capi/include/shadewire.h and this platform's shared library (with the import library on
-Windows) from target/release into unreal/Shadewire/Source/ThirdParty/ShadewireLibrary/.
+Windows) from target/release (under CARGO_TARGET_DIR when set) into unreal/Shadewire/Source/ThirdParty/ShadewireLibrary/.
 """
 
 import argparse
+import os
 import pathlib
 import platform
 import shutil
@@ -14,6 +15,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+TARGET = pathlib.Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target")
 MODULE = ROOT / "unreal" / "Shadewire" / "Source" / "ThirdParty" / "ShadewireLibrary"
 
 # Unreal's platform folder and the files cargo writes for a cdylib, per host system.
@@ -39,7 +41,7 @@ def main():
     target = MODULE / folder
     target.mkdir(parents=True, exist_ok=True)
     for name in files:
-        shutil.copy2(ROOT / "target" / "release" / name, target / name)
+        shutil.copy2(TARGET / "release" / name, target / name)
         print(f"staged {target / name}")
     return 0
 

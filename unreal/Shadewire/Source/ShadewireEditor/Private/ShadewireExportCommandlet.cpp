@@ -95,6 +95,10 @@ int32 UShadewireExportCommandlet::Main(const FString& CommandLine)
 	Options.OutDir = FPaths::ConvertRelativePathToFull(*Out);
 	Options.bTextures = !Switches.Contains(TEXT("notextures"));
 	Options.bLobes = Switches.Contains(TEXT("lobes"));
+	if (const FString* Layers = Params.Find(TEXT("layers")))
+	{
+		Options.LandscapeLayersDir = FPaths::ConvertRelativePathToFull(*Layers);
+	}
 
 	const TArray<UMaterialInterface*> Materials = FindMaterials(Params);
 	if (Materials.Num() == 0)

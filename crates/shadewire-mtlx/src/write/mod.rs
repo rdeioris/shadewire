@@ -66,6 +66,7 @@ pub fn from_ir(dag: &Dag, options: &WriteOptions) -> Result<Written, Error> {
     let mut patterns = write_patterns(dag, &plan, &index, options, &mut names)?;
     let shader_name = names.unique(&format!("{name}_shader"));
     let shader_level = write_surface(dag, &index, &mut patterns, &mut names, &name, &shader_name)?;
+    write_extra_fields(dag, &index, &mut patterns)?;
     let mut document = Element::new("materialx").attr("version", "1.39");
     let graph: Vec<Element> = patterns.inputs.iter().chain(&patterns.nodes).chain(&patterns.outputs).cloned().collect();
     let mut used: Vec<&str> = Vec::new();
@@ -85,6 +86,29 @@ pub fn from_ir(dag: &Dag, options: &WriteOptions) -> Result<Written, Error> {
     document.push(Element::new("surfacematerial").attr("name", &name).attr("type", "material").child(shader));
     document.children.extend(declarations);
     Ok(Written { text: to_text(&document), warnings: patterns.warnings })
+}
+
+/// The surface fields the shader does not read (`shader::extra_fields`) as nodegraph outputs named after them. A
+/// field whose node another output already carries gets its own output from the same source.
+fn write_extra_fields(dag: &Dag, index: &Index, patterns: &mut patterns::Patterns<'_>) -> Result<(), Error> {
+    for field in shader::extra_fields(dag, index) {
+        let reach::Reach::Output(output) = patterns.reach(field.node, &field.name, false, dag)? else { continue };
+        if output == field.name {
+            continue;
+        }
+        let Some(existing) = patterns.outputs.iter().find(|e| e.attrs.iter().any(|(k, v)| k == "name" && *v == output))
+        else {
+            continue;
+        };
+        let mut copy = existing.clone();
+        let own = match patterns.names.reserve(&field.name) {
+            true => field.name.clone(),
+            false => patterns.names.unique(&format!("{}_out", field.name)),
+        };
+        copy = copy.attr("name", own);
+        patterns.outputs.push(copy);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

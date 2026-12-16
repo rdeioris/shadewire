@@ -20,11 +20,106 @@ pub fn layer_geomprop(layer: &str) -> String {
     format!("landscape_layer_{name}")
 }
 
-/// The paint weight of `layer`, 0 where it is not painted.
+/// A landscape's paint layers as images, from the `landscape.json` the Unreal plugin's layer export writes beside
+/// them: one 8-bit grayscale image per layer, one texel per landscape vertex, the texel at (x, y) the vertex at
+/// `min + (x, y)` in landscape space (quads), which is what the landscape's texture coordinate 0 holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LandscapeLayers {
+    /// `(layer name, image file)`, the file as a document should reference it.
+    pub files: Vec<(String, String)>,
+    /// The landscape space coordinates of texel (0, 0).
+    pub min: [f64; 2],
+    /// The images' size in texels.
+    pub size: [u32; 2],
+}
+
+#[derive(serde::Deserialize)]
+struct LayersDocument {
+    format: String,
+    extent: [i64; 4],
+    size: [u32; 2],
+    layers: Vec<LayerEntry>,
+}
+
+#[derive(serde::Deserialize)]
+struct LayerEntry {
+    name: String,
+    file: String,
+}
+
+impl LandscapeLayers {
+    /// The layers a `landscape.json` lists (`text`), each file under `folder` (as the document referencing them
+    /// should spell it, `/`-separated; empty for beside it).
+    pub fn parse(text: &str, folder: &str) -> Result<LandscapeLayers, Error> {
+        let at = || shadewire::Location { file: None, line: 0, path: "landscape.json".to_string(), source: None };
+        let doc: LayersDocument =
+            serde_json::from_str(text).map_err(|e| Error::Parse { at: at(), message: e.to_string() })?;
+        if doc.format != "shadewire-unreal-landscape" {
+            return Err(Error::Parse {
+                at: at(),
+                message: format!("format is {:?}, not \"shadewire-unreal-landscape\"", doc.format),
+            });
+        }
+        if doc.size[0] == 0 || doc.size[1] == 0 {
+            return Err(Error::Parse { at: at(), message: format!("size {:?}", doc.size) });
+        }
+        let folder = folder.trim_end_matches('/');
+        let files = doc
+            .layers
+            .into_iter()
+            .map(|e| {
+                let file = if folder.is_empty() { e.file } else { format!("{folder}/{}", e.file) };
+                (e.name, file)
+            })
+            .collect();
+        Ok(LandscapeLayers { files, min: [doc.extent[0] as f64, doc.extent[1] as f64], size: doc.size })
+    }
+
+    /// The image of `layer`, matched as its geomprop name is.
+    fn file(&self, layer: &str) -> Option<&str> {
+        let wanted = layer_geomprop(layer);
+        self.files.iter().find(|(name, _)| layer_geomprop(name) == wanted).map(|(_, file)| file.as_str())
+    }
+}
+
+/// The paint weight of `layer`, 0 where it is not painted: from its image when the lowering has the landscape's
+/// layers (a layer they do not list is 0), else the geomprop `landscape_layer_<name>`.
 pub fn layer_weight(l: &mut Lowerer, layer: &str, origin: &str) -> NodeId {
+    if let Some(layers) = l.landscape_layers.clone() {
+        return match layers.file(layer) {
+            Some(file) => layer_image(l, &layers, file, origin).unwrap_or_else(|_| l.k(0.0, origin)),
+            None => {
+                l.warnings.push(format!("{origin}: the landscape has no paint layer {layer:?}, its weight is 0"));
+                l.k(0.0, origin)
+            }
+        };
+    }
     let name = layer_geomprop(layer);
     l.e.geomprop_defaults.entry(name.clone()).or_insert(Value::Float(0.0));
     l.e.context(ContextRead::GeomProp { name, ty: Type::Float }, origin)
+}
+
+/// A layer's weight read from `file` at the landscape's texture coordinate 0. That coordinate is Shadewire's, V up:
+/// `(x, 1 - y)` of the landscape space point `(x, y)`, so the texel (column `x - min.x`, row `y - min.y`, rows from
+/// the top) is at `u = (tc.x - min.x + 0.5) / width` and `v = 1 - (1 - tc.y - min.y + 0.5) / height`. Clamped at
+/// the edges, filtered linearly between texels as vertex weights are interpolated across a quad; raw, not colour.
+fn layer_image(l: &mut Lowerer, layers: &LandscapeLayers, file: &str, origin: &str) -> Result<NodeId, Error> {
+    let (w, h) = (layers.size[0] as f64, layers.size[1] as f64);
+    let scale = [(1.0 / w) as f32, (1.0 / h) as f32];
+    let offset = [((0.5 - layers.min[0]) / w) as f32, (1.0 + (layers.min[1] - 1.5) / h) as f32];
+    let tc = l.e.context(ContextRead::TexCoord { index: 0, ty: Type::Vector2 }, origin);
+    let scale = l.kv(&scale, origin);
+    let offset = l.kv(&offset, origin);
+    let scaled = l.op2("multiply", tc, scale, origin)?;
+    let uv = l.op2("add", scaled, offset, origin)?;
+    let inputs = vec![
+        ("file", Arg::File { path: file.to_string(), colorspace: None }),
+        ("uaddressmode", Arg::Text("clamp".to_string())),
+        ("vaddressmode", Arg::Text("clamp".to_string())),
+        ("filtertype", Arg::Text("linear".to_string())),
+        ("texcoord", Arg::Node(uv)),
+    ];
+    l.op("image", Type::Float, &inputs, origin)
 }
 
 /// LandscapeLayerSample: the weight of its layer.

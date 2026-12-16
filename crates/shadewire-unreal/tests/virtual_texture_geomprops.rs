@@ -277,3 +277,31 @@ fn the_landscape_exports_what_it_writes_into_its_virtual_textures() {
     stripped.surface.fields.retain(|f| !f.name.starts_with("rvt_"));
     assert_same_evaluation(&plain.dag, &stripped, "the surface beside the export");
 }
+
+#[test]
+fn what_the_landscape_writes_is_written_into_materialx_as_outputs() {
+    let writer = json!({
+        "name": "Write", "class": "MaterialExpressionRuntimeVirtualTextureOutput", "properties": {},
+        "inputs": [{ "index": 0, "name": "BaseColor", "from": ["Shown", 0], "mask": RGB },
+                   { "index": 4, "name": "WorldHeight", "from": ["Height", 0], "mask": null }],
+        "outputs": []
+    });
+    // The base colour it writes is the one it shows: one node behind two outputs.
+    let doc = document(
+        vec![constant3("Shown", [0.3, 0.5, 0.2]), constant("Height", 1234.0), writer],
+        &[("BaseColor", "Shown", 0, Some(RGB))],
+    );
+    let options = IrOptions { models: vec!["open_pbr_surface".to_string()], ..IrOptions::default() };
+    let ir = to_ir_with(&doc, None, &options, Extras { virtual_texture_output: true, ..Extras::default() }).unwrap();
+    let written = shadewire_mtlx::from_ir(&ir.dag, &shadewire_mtlx::WriteOptions::default()).unwrap().text;
+    for name in ["rvt_basecolor", "rvt_worldheight"] {
+        assert!(written.contains(&format!(r#"<output name="{name}""#)), "{name} in\n{written}");
+    }
+    assert!(written.contains(r#"name="base_color""#), "{written}");
+    // They are outputs only: the shader declares no such input.
+    assert!(!written.contains(r#"<input name="rvt_"#), "{written}");
+    // The plain material writes no such output.
+    let plain = to_ir(&doc, None, &options).unwrap();
+    let plain = shadewire_mtlx::from_ir(&plain.dag, &shadewire_mtlx::WriteOptions::default()).unwrap().text;
+    assert!(!plain.contains("rvt_"), "{plain}");
+}

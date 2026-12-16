@@ -2,6 +2,7 @@
 
 #include "ShadewireGraphDump.h"
 
+#include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Interfaces/IPluginManager.h"
 #include "Materials/MaterialInterface.h"
@@ -167,9 +168,40 @@ FShadewireExportResult ShadewireExport(UMaterialInterface* Material, const FShad
 		IrOptions.model_count = UE_ARRAY_COUNT(Models);
 	}
 
+	// The landscape's paint layers as images beside the document.
+	FString LandscapeText;
+	const FString LayersFolder = BaseName + TEXT("_layers");
+	if (!Options.LandscapeLayersDir.IsEmpty())
+	{
+		const FString Json = Options.LandscapeLayersDir / TEXT("landscape.json");
+		if (!FFileHelper::LoadFileToString(LandscapeText, *Json))
+		{
+			Result.Error = FString::Printf(TEXT("no landscape layer export at %s"), *Json);
+			return Result;
+		}
+		TArray<FString> Images;
+		IFileManager::Get().FindFiles(Images, *(Options.LandscapeLayersDir / TEXT("*.png")), true, false);
+		IFileManager::Get().MakeDirectory(*(Options.OutDir / LayersFolder), true);
+		for (const FString& Image : Images)
+		{
+			if (IFileManager::Get().Copy(*(Options.OutDir / LayersFolder / Image), *(Options.LandscapeLayersDir / Image)) != COPY_OK)
+			{
+				Result.Error = FString::Printf(TEXT("could not copy %s"), *(Options.LandscapeLayersDir / Image));
+				return Result;
+			}
+		}
+		IFileManager::Get().Copy(*(Options.OutDir / LayersFolder / TEXT("landscape.json")), *Json);
+	}
+	const FTCHARToUTF8 Landscape(*LandscapeText);
+	const FTCHARToUTF8 Folder(*LayersFolder);
+	// MaterialX also gets what a landscape writes into runtime virtual textures, as `rvt_<input>` outputs.
+	const uint32 Extras = Options.Format == EShadewireFormat::MaterialX ? SHADEWIRE_UNREAL_VIRTUAL_TEXTURE_OUTPUT : 0;
+
 	shadewire_ir* Ir = nullptr;
 	shadewire_error* Error = nullptr;
-	if (shadewire_unreal_to_ir(Text.Get(), Text.Length(), Name.Get(), &IrOptions, &Ir, &Error) != SHADEWIRE_OK)
+	const shadewire_status Status = shadewire_unreal_to_ir_with(Text.Get(), Text.Length(), Name.Get(), &IrOptions, Extras,
+		LandscapeText.IsEmpty() ? nullptr : Landscape.Get(), Landscape.Length(), Folder.Get(), &Ir, &Error);
+	if (Status != SHADEWIRE_OK)
 	{
 		Result.Error = TakeError(Error);
 		return Result;
