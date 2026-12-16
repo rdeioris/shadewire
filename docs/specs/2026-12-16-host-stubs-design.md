@@ -1,4 +1,4 @@
-# Host stubs and entry points
+# Host stubs and implementations as functions
 
 Status: design, 2026-12-16. Not implemented.
 
@@ -8,29 +8,30 @@ Some nodes cannot be compiled from the material alone: their value depends on th
 Runtime Virtual Texture Sample is the case at hand. A rock material reads "what the landscape writes into
 virtual texture `RVT_Env` at my world XY", and only the renderer knows the landscape. Today the Unreal
 lowering encodes that as geomprops named `unreal_rvt_<channel>_<asset>`, one per channel, and the writer side
-as extra surface fields `rvt_<channel>`. That works, but it is a naming trick:
+as extra surface fields `rvt_<channel>`. That is a naming trick:
 
 - a geomprop takes no arguments, so the sample position is fixed to the shading point;
-- each channel is a separate read, so a host that answers with one expensive evaluation per sample cannot
-  tell four reads of one texture apart from four textures;
-- nothing in the IR, the reflection or the MaterialX output says "the host must implement this".
+- each channel is a separate read, so a host cannot tell four reads of one texture from four textures;
+- nothing in the IR, the reflection or the MaterialX output says "the host must implement this", or which
+  document provides it.
 
-This design adds two generic features and rebuilds virtual textures on them as an Unreal convention:
+MaterialX already has the two pieces needed, and this design uses them as they are:
 
-1. **Stubs**: nodes whose implementation the host supplies. The IR calls them with arguments and gets one
-   or more outputs back; backends declare them and leave the body to the host.
-2. **Entry points**: named sets of a material's outputs, compiled as functions of their own beside
-   `shadewire_eval_surface()`, so a host can evaluate part of a material elsewhere (a callable shader, a bake,
-   another pass).
+1. **Stubs.** A `<nodedef>` with no implementation is a node the host must supply. Shadewire compiles a call
+   to it as a call to a host function.
+2. **Implementations.** A `<nodegraph nodedef="ND_...">` implements a nodedef. Shadewire compiles such an
+   implementation as a standalone function with the nodedef's signature, so a host can call it from
+   wherever the stub is called: inline, as a callable shader, or to bake it.
 
-Neither knows about virtual textures. Shadewire's core gains no virtual texture concept.
+A reader document declares the stub; a writer document ships the implementation; the host links calls to
+implementations by nodedef name. Shadewire's core gains no virtual texture concept: virtual textures are an
+Unreal-lowering convention on top (section 3).
+
+Backward compatibility is not a goal: the geomprop encoding and the `rvt_*` surface fields are removed.
 
 ## 1. Stubs
 
 ### In MaterialX
-
-A stub is a `<nodedef>` with no implementation for the target: no `nodegraph`, no `<implementation>`.
-Inputs and outputs are declared as usual, with types and default values:
 
 ```xml
 <nodedef name="ND_unreal_vt_RVT_Env" node="unreal_vt_RVT_Env" nodegroup="texture2d">
@@ -46,33 +47,33 @@ Inputs and outputs are declared as usual, with types and default values:
 </unreal_vt_RVT_Env>
 ```
 
-Today such a node is an error ("no implementation for ND_..."), and by default it stays one: a typo in a
-node name must not silently become a call into the host.
+The node is a stub when the document set (the document and its includes) has no implementation of its
+nodedef for the target.
 
 ### Options
 
-`IrOptions` gains:
+`IrOptions::stubs: Stubs`:
 
 ```rust
 pub enum Stubs {
-    /// A node without implementation is an error (today's behaviour; the default).
+    /// A MaterialX node without implementation is an error ("no implementation for ND_..."): the default, so
+    /// a typo in a node name never becomes a host call.
     Refuse,
-    /// Each output of such a node is its nodedef default, with a warning. For hosts that cannot take host code
-    /// (MDL, Blender, Godot).
-    Defaults,
-    /// Such a node is a stub call the host implements: every one (`only: None`), or only nodes whose name is
-    /// listed or matches a listed prefix ending in `*` (`only: Some(["unreal_vt_*"])`); others are refused.
-    Host { only: Option<Vec<String>> },
+    /// Such a node is a stub call: every one (`None`), or only nodes whose name is listed or matches a listed
+    /// prefix ending in `*`.
+    Host(Option<Vec<String>>),
 }
-pub stubs: Stubs,
 ```
+
+This only governs MaterialX elaboration. Lowerings that create stubs on purpose (Unreal, section 3) create
+them whatever the option says.
 
 ### In the IR
 
 ```rust
-/// Dag::stubs: one per distinct stub node definition the material calls.
+/// Dag::stubs: one per distinct nodedef called.
 pub struct StubDecl {
-    pub name: String,                           // "unreal_vt_RVT_Env", a valid identifier
+    pub name: String,                           // the node name, "unreal_vt_RVT_Env": a valid identifier
     pub inputs: Vec<(String, Type)>,
     pub outputs: Vec<(String, Type, Value)>,    // name, type, default
     pub origin: String,                         // the nodedef, for errors and dumps
@@ -82,145 +83,161 @@ pub struct StubDecl {
 Stub { stub: usize, args: Vec<NodeId>, output: usize },
 ```
 
-Rules:
-
-- **Pure.** A stub is assumed to have no side effects and to return the same outputs for the same arguments
-  within one evaluation. The optimizer merges identical `Stub` nodes and drops unused ones; it never folds
-  them to constants.
+- **Pure.** A stub returns the same outputs for the same arguments within one evaluation and has no side
+  effects. The optimizer merges identical `Stub` nodes and drops unused ones; it never constant-folds them.
 - **One call per argument list.** Backends group `Stub` nodes by `(stub, args)` and emit one call whose
-  result struct feeds every output read. Four channels of one virtual texture at one position are one call.
-- **Derivatives.** With `host_derivatives`, the derivative of a stub output is 0 (documented; the host
-  cannot differentiate code it has not seen). A texture lookup whose coordinates depend on a stub output
-  therefore samples at the footprint of its other terms. Reflection flags it (`derivative_through_stub`) so a
-  host can warn. Hosts with implicit derivatives (fragment shaders) are unaffected.
-- **Node limit.** A stub call counts as one node towards `max_nodes`.
+  result feeds every output read: four channels of one virtual texture at one position are one call.
+- **Derivatives.** With `host_derivatives`, a stub output's derivative is 0: the host cannot differentiate
+  code it has not seen. Reflection flags a texture lookup whose coordinates depend on a stub output
+  (`derivative_through_stub`).
+- **Node limit.** A call counts as one node towards `max_nodes`.
 
 ### Code
 
-Each backend emits, the same way it emits host functions today:
+Backends with host code (HLSL, GLSL, MSL, WGSL) emit the result struct and a declaration, as they do host
+functions today:
 
 ```hlsl
 struct unreal_vt_RVT_Env_out { float3 basecolor; float specular; float roughness; float3 normal; };
 unreal_vt_RVT_Env_out shadewire_stub_unreal_vt_RVT_Env(float3 position);
 ```
 
-and calls it once per `(stub, args)`. Where a language needs a body in the same module (WGSL, GDShader),
-the backend follows its existing host-function convention. MDL and the Blender writer have no host code:
-they compile with `Stubs::Defaults`; asked for `Stubs::Host` they fail with `Error::NoTranslation`.
+Where a language needs the body in the same module (WGSL, GDShader), the backend follows its host-function
+convention. Backends without host code (MDL, the Blender writer, GDShader where it cannot link) replace each
+stub output by its default, with a warning.
 
-The MaterialX writer writes the stub's `<nodedef>` (without implementation) and the call node, so a material
-round-trips.
+The MaterialX writer writes the nodedef, without implementation, and the call, so a document round-trips.
 
 ### Reflection
 
-`Reflection::stubs`: each stub's name, inputs, outputs with defaults, and the entry points that call it.
-`Contract::host_functions` lists `shadewire_stub_<name>` with its parameters and its result struct, so a host
-can generate or check its definitions. The existing `shadewire_host_*` reads (position, normal, texture
-coordinates, geomprops) are, in effect, stubs without arguments; they stay as they are.
+`Reflection::stubs`: name, inputs, outputs with defaults. `Contract::host_functions` lists each
+`shadewire_stub_<name>` with its parameters and result struct.
 
-## 2. Entry points
+## 2. Implementations as functions
 
-A host asks for one or more named sets of outputs of the material's nodegraph(s):
+### API
 
 ```rust
-pub struct EntryRequest { pub name: String, pub outputs: Vec<String> }
-pub entries: Vec<EntryRequest>,   // IrOptions
+/// The implementation of nodedef `nodedef` (a `<nodegraph nodedef=...>` in `text` or its includes), as a
+/// function: its parameters the nodedef's inputs, its fields the nodedef's outputs.
+pub fn function_ir(text: &str, location: Option<&str>, nodedef: &str, options: &IrOptions, resolver: &Resolver)
+    -> Result<FunctionIr, Error>;
+
+/// The nodedefs `text` implements with nodegraphs: what a host can offer as functions.
+pub fn implemented_nodedefs(text: &str, location: Option<&str>, resolver: &Resolver) -> Result<Vec<String>, Error>;
 ```
 
-An output name refers to an `<output>` of a nodegraph the material's shader reads from (the same graph, as
-the MaterialX writer emits them). A requested output that does not exist is an error; an entry whose outputs
-all exist but none is connected to anything evaluates to its outputs' defaults.
+`FunctionIr` is a `Dag` whose surface is replaced by the function's outputs, plus the `StubDecl` of its own
+signature. Its inputs are `NodeKind::Param(index)` nodes. Inside, everything a material can do is allowed:
+textures, uniforms, host context reads (position, normal, texture coordinates). Context reads mean the
+context the host sets up for the call (section 3 says what that is for virtual textures); an implementation
+that depends only on its inputs needs none.
 
-In the IR: `Dag::entries: Vec<Entry { name, fields: Vec<SurfaceField> }>`, optimized together with the
-surface (shared nodes stay shared within one compile). Each backend emits, beside `shadewire_eval_surface()`:
+### Code
+
+Each backend with host code compiles a `FunctionIr` to:
 
 ```hlsl
-struct Entry_unreal_vt { float3 rvt_basecolor; float rvt_specular; float rvt_roughness; float3 rvt_normal; float rvt_worldheight; };
-Entry_unreal_vt shadewire_eval_unreal_vt();
+struct unreal_vt_RVT_Env_out { ... };                          // the same struct as the stub's
+unreal_vt_RVT_Env_out shadewire_fn_unreal_vt_RVT_Env(float3 position) { ... }
 ```
 
-Reflection lists each entry with its fields and the host functions and stubs it calls (as `Coverage` does
-for the opacity entry today), so a host can compile an entry alone and define only what it needs. The
-opacity and coverage entry points are a precedent and are not changed.
+The struct name and layout come from the nodedef, so a stub and an implementation of the same nodedef agree
+by construction: a host can define `shadewire_stub_X` as `return shadewire_fn_X(...)`, or route the call
+anywhere else. A function compiles alone (its own textures, uniforms and host functions, listed in its
+reflection) or alongside a material.
+
+The MaterialX writer writes a `FunctionIr` back as the nodedef plus its `<nodegraph nodedef=...>`.
+
+### Signatures
+
+A stub call and an implementation are linked by nodedef name. If two documents declare the same nodedef with
+different inputs or outputs, the host must refuse the link; `StubDecl` equality is the check.
 
 ## 3. Virtual textures as an Unreal convention
 
+### The nodedef
+
+Asset `A` (object name sanitised to letters, digits and `_`) with material type `T` is the nodedef
+`ND_unreal_vt_<A>`, node `unreal_vt_<A>`:
+
+- input `position`: vector3, Unreal world space in centimetres. Meaning: "the virtual texture at this
+  point's XY".
+- outputs: the channels `T` stores, in lower case, with Unreal's types: `basecolor` color3, `specular` float,
+  `roughness` float, `normal` vector3 (unpacked, world space), `worldheight` float (centimetres), `mask`
+  float, `displacement` float, `mask4` vector4. Defaults 0, which is what Unreal gives where no volume covers
+  the point.
+
 ### Readers
 
-The Unreal lowering turns `RuntimeVirtualTextureSample(Parameter)` of asset `A` (object name sanitised to an
-identifier, as `virtual_texture_geomprop` does today) with material type `T` into a call to stub
-`unreal_vt_<A>`:
-
-- input `position`: vector3, Unreal world space in centimetres: the sample's `WorldPosition` input when
-  linked, else the shading point's absolute world position;
-- outputs: the channels `T` stores (`stored_channels`), named in lower case, with Unreal's types: `basecolor`
-  color3, `specular` float, `roughness` float, `normal` vector3 (unpacked, world space), `worldheight` float
-  (centimetres), `mask` float, `displacement` float, `mask4` vector4. Defaults 0, as today.
-
-When `IrOptions::stubs` does not accept `unreal_vt_*`, the lowering keeps today's geomprops, so existing
-hosts see no change. A material that both writes and reads a virtual texture keeps today's self-read rule.
+The Unreal lowering turns `RuntimeVirtualTextureSample(Parameter)` of `A` into a call of `unreal_vt_<A>`:
+`position` is the sample's `WorldPosition` input when linked, else the shading point's absolute world
+position. A material that both writes and samples a virtual texture keeps today's self-read rule (the sample
+reads back what its own output node writes).
 
 ### Writers
 
-`Extras::virtual_texture_output` produces the entry point `unreal_vt` with fields `rvt_<channel>` (the
-names the MaterialX writer already uses), instead of extra surface fields. The MaterialX writer writes them
-as nodegraph outputs, as now.
+Which virtual textures a material writes is not a property of the material in Unreal but of each primitive
+("Draw in Virtual Textures"). So the lowering is told:
 
-Which virtual texture a writer draws into is not a property of the material: in Unreal it is the primitive's
-"Draw in Virtual Textures" list. So it is not in the material either; see the export.
+```rust
+pub struct VirtualTextureWrite { pub asset: String, pub material_type: String }
+pub struct WriterContext {
+    pub writes: Vec<VirtualTextureWrite>,
+    /// The landscape's world transform, for a landscape material: texture coordinate 0 (landscape
+    /// coordinates) becomes a function of `position`.
+    pub landscape: Option<LandscapeTransform>,   // location (cm), quad size (cm), as LandscapeLayers knows it
+}
+pub fn to_ir_with(text, material, options, extras, writer: Option<&WriterContext>) -> Result<MaterialIr, Error>;
+```
+
+For each write, the lowering builds a `FunctionIr` implementing `ND_unreal_vt_<A>` from the material's
+Runtime Virtual Texture Output inputs, restricted to the channels `T` stores, evaluated at `position`:
+
+- the writer's world position reads become `position`;
+- with `landscape`, texture coordinate 0 becomes `(position.xy - location.xy) / quad_size` with the
+  landscape's v orientation, so the layer images and tiled textures need no host coordinates;
+- `worldheight`, when `T` stores it, is `position.z` unless the output node writes one;
+- the normal stays a host context read: the host supplies the writer surface's normal at the call.
+
+`MaterialIr::functions` carries them; the MaterialX writer writes each as the nodedef and its nodegraph into
+the material's document. `Extras::virtual_texture_output`, the geomprop helpers
+(`virtual_texture_geomprop`, `parse_virtual_texture_geomprop`, `VIRTUAL_TEXTURE_PREFIX`) and the `rvt_*`
+extra surface fields are removed.
 
 ### What a host does
 
 A host that implements `unreal_vt_<A>`:
 
-1. finds the writers of `A` from the scene (see the export);
-2. at a call, finds the writer surface under `position`'s XY (its height there) and evaluates the writer
-   material's `unreal_vt` entry at that point, or reads a baked image of it;
-3. returns the channels the call's outputs name.
-
-A host that does not returns the defaults, 0, which is what Unreal gives where no volume covers the point.
+1. finds the document implementing `ND_unreal_vt_<A>` among the scene's materials, and the geometry those
+   materials are bound to (the writers);
+2. at a call, replaces `position`'s z by the writer surface's height at its XY, sets the context normal to
+   the surface normal there, and calls `shadewire_fn_unreal_vt_<A>`;
+3. without an implementation, or off the writers, returns the defaults.
 
 ## 4. The export (Unreal plugin)
 
-### Materials
-
-Readers get the stub nodedefs and calls (section 3). Writers get their `rvt_*` outputs, as now.
-
-### Scene marks (USD)
-
-- On every primitive that draws into virtual textures: `token[] unreal:virtualTextures`, the asset names
-  (sanitised as above), from its "Draw in Virtual Textures" list. Assets that no Runtime Virtual Texture
-  Volume in the level uses are left out.
-- One prim per virtual texture used, under `/<root>/VirtualTextures/<A>`, from its volume:
-  - `token unreal:materialType` (`BaseColor_Normal_Specular`, `WorldHeight`, ...);
-  - `float3[] extent`: the volume's world box (two corners, in the stage's units and axes);
-  - `asset unreal:heights`: a 16-bit greyscale PNG of the writers' top surface over the box, heights mapped
-    linearly to the box's z range, 0 where no writer covers a texel; texel size the landscape's quad size,
-    or 1 m without a landscape. This is what a host needs to find the writer surface under a point, and it is
-    the full content of a `WorldHeight` virtual texture.
-
-The landscape is the only writer most levels have; the format does not assume it.
-
-## Compatibility
-
-- Default options change nothing: `Stubs::Refuse`, no entries, Unreal virtual texture reads stay geomprops.
-- `to_ir_with` and `Extras` keep their signatures. With `Extras::virtual_texture_output` the `rvt_*` values
-  move from extra surface fields to the `unreal_vt` entry; hosts reading them as surface fields need the
-  entry instead. This is the one breaking change, and it ships with a CHANGELOG entry.
-- The C API gains `stubs` and `entries` in its options, and stub/entry lists in reflection.
+- Readers: the nodedefs and calls, from the lowering.
+- Writers: for each primitive drawing into virtual textures used by a Runtime Virtual Texture Volume in the
+  level, the lowering gets the primitive's list (asset, material type) and, for a landscape, its transform;
+  the material's document gets one implementation per virtual texture. A material used by primitives with
+  different lists is written once per list, as separate documents (`<Material>_vt<N>.mtlx`), each bound to
+  its primitives. A primitive drawing into no virtual texture gets the material without implementations.
+- Nothing is added to the USD stage: the material bindings are the link.
 
 ## Tests
 
-- MaterialX: a nodedef without implementation is refused by default, gives defaults with a warning under
-  `Defaults`, and is a `Stub` node under `Host`; `only` refuses unlisted names.
-- Optimizer: two reads of different outputs of one stub at one position are one call; an unused stub call
-  is dropped; a stub is never constant-folded.
-- Each backend with host code (HLSL, GLSL, MSL, WGSL): a material calling a stub compiles and declares
-  `shadewire_stub_<name>` once; the shader compiles with a host body supplied (DXC, glslang, naga).
-- Entry points: an entry over a nodegraph's extra outputs gives the same values as making those outputs
-  the surface's fields; reflection lists its host functions.
-- Unreal: a virtual texture sample becomes one stub call with the stored channels; `WorldPosition` is the
-  argument when linked; the writer's outputs become the `unreal_vt` entry; the MaterialX output validates and
-  round-trips.
-- Export: a level whose landscape draws into two virtual textures writes `unreal:virtualTextures` with both names on it,
-  two volume prims with the volumes' boxes, and their height images.
+- MaterialX: a nodedef without implementation is refused by default and is a `Stub` node under
+  `Stubs::Host`; a listed prefix accepts only matching names.
+- Optimizer: two reads of different outputs of one stub at one position are one call; an unused call is
+  dropped; a call is never constant-folded.
+- Backends with host code: a material calling a stub declares `shadewire_stub_<name>` once and compiles with
+  a host body (DXC, glslang, naga); backends without host code give the defaults and warn.
+- Functions: `function_ir` of a nodegraph implementation compiles to `shadewire_fn_<name>`; a host body
+  `return shadewire_fn_X(position);` for the stub compiles and gives the same values as inlining the
+  nodegraph; mismatched declarations of one nodedef are detected.
+- Unreal readers: a virtual texture sample is one stub call with the stored channels; a linked
+  `WorldPosition` is the argument.
+- Unreal writers: a landscape material writing two virtual textures (colour and height types) gives two
+  functions with the stored channels; texture coordinate 0 inside is a function of `position`; the written
+  MaterialX validates with MaterialX's own validator and round-trips.
