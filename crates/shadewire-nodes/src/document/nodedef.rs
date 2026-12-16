@@ -41,7 +41,12 @@ pub struct NodeDef {
 
 pub fn build_port_def(element: &Element, inherit: &Inherit) -> PortDef {
     let port_type = PortType::parse(element.attr("type").unwrap_or(""));
-    let (value, colorspace) = inherit.resolve(&port_type, element.attr("colorspace"), element.attr("value"));
+    // A nodedef output's value is its `default` (MaterialX) or `value`: what a host stub returns without the host.
+    let authored = match element.category.as_str() {
+        "output" => element.attr("default").or(element.attr("value")),
+        _ => element.attr("value"),
+    };
+    let (value, colorspace) = inherit.resolve(&port_type, element.attr("colorspace"), authored);
     PortDef {
         name: element.name().to_string(),
         port_type,

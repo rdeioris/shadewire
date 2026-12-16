@@ -16,6 +16,7 @@ pub mod matrix;
 pub mod ramp;
 pub mod scope;
 pub mod special;
+pub mod stub;
 pub mod units;
 pub mod values;
 
@@ -41,6 +42,8 @@ mod limit_tests;
 mod param_tests;
 #[cfg(test)]
 mod special_tests;
+#[cfg(test)]
+mod stub_tests;
 #[cfg(test)]
 mod tests;
 
@@ -105,6 +108,8 @@ pub struct Elaborator<'a> {
     pub distills: bool,
     /// The nodes a front end made up (`Elaborator::standalone`); `None` when built from a document.
     pub synthetic: Option<&'a Synthetic>,
+    /// Stub calls made so far, by `(scope id, node name)`: the stub and its arguments, shared by the node's outputs.
+    pub stub_calls: HashMap<(u32, String), (usize, Vec<NodeId>)>,
 }
 
 impl<'a> Elaborator<'a> {
@@ -130,6 +135,7 @@ impl<'a> Elaborator<'a> {
             accepts_closures: false,
             distills: false,
             synthetic: None,
+            stub_calls: HashMap::new(),
         }
     }
 

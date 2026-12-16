@@ -202,3 +202,59 @@ fn an_optimized_dag_converts_its_colour_textures_once() {
         .dag;
     assert_same_evaluation(&a, &b, &written);
 }
+
+/// A material calling a host stub: one call node reading two of its outputs, an input left at its default, a
+/// single-output stub read by an op.
+const STUBS: &str = r#"<materialx version="1.39">
+  <nodedef name="ND_unreal_vt_RVT_Env" node="unreal_vt_RVT_Env" nodegroup="texture2d">
+    <input name="position" type="vector3" value="0, 0, 0" />
+    <input name="scale" type="float" value="2" />
+    <output name="basecolor" type="color3" default="0.5, 0.25, 0.125" />
+    <output name="specular" type="float" default="0" />
+    <output name="roughness" type="float" default="0.75" />
+  </nodedef>
+  <nodedef name="ND_probe_float" node="probe"><input name="in" type="float" value="1" /><output name="out" type="float" default="0.5" /></nodedef>
+  <nodegraph name="g">
+    <position name="p" type="vector3"><input name="space" type="string" value="world"/></position>
+    <unreal_vt_RVT_Env name="vt1" type="multioutput">
+      <input name="position" type="vector3" nodename="p" />
+    </unreal_vt_RVT_Env>
+    <probe name="pr" type="float"><input name="in" type="float" nodename="vt1" output="specular" /></probe>
+    <multiply name="m" type="float">
+      <input name="in1" type="float" nodename="vt1" output="roughness" />
+      <input name="in2" type="float" nodename="pr" />
+    </multiply>
+    <output name="color" type="color3" nodename="vt1" output="basecolor" />
+    <output name="rough" type="float" nodename="m" />
+  </nodegraph>
+  <standard_surface name="s" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="g" output="color" />
+    <input name="specular_roughness" type="float" nodegraph="g" output="rough" />
+  </standard_surface>
+  <surfacematerial name="mat" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s" /></surfacematerial>
+</materialx>"#;
+
+#[test]
+fn host_stubs_survive_a_round_trip() {
+    let options = IrOptions { stubs: shadewire_nodes::Stubs::Host(None), ..IrOptions::default() };
+    for optimized in [false, true] {
+        let a = shadewire_mtlx::to_ir(STUBS, None, None, &options, &Default::default()).unwrap().dag;
+        let a = if optimized { shadewire::optimize::optimize(&a) } else { a };
+        let written = shadewire_mtlx::from_ir(&a, &WriteOptions::default()).unwrap().text;
+        assert_eq!(written.matches(r#"<nodedef name="ND_unreal_vt_RVT_Env" node="unreal_vt_RVT_Env">"#).count(), 1);
+        assert!(written.contains(r#"<output name="roughness" type="float" default="0.75" />"#), "{written}");
+        assert_eq!(written.matches("<unreal_vt_RVT_Env ").count(), 1, "one call:\n{written}");
+        assert!(
+            written.contains(r#"<unreal_vt_RVT_Env name="vt1" type="multioutput" nodedef="ND_unreal_vt_RVT_Env">"#),
+            "{written}"
+        );
+        assert!(written.contains(r#"<input name="scale" type="float" value="2" />"#), "{written}");
+        assert!(written.contains(r#"<probe name="pr" type="float" nodedef="ND_probe_float">"#), "{written}");
+        let b = shadewire_mtlx::to_ir(&written, None, None, &options, &Default::default())
+            .unwrap_or_else(|e| panic!("{e}\n{written}"))
+            .dag;
+        common::assert_same_material(&a, &b, &written);
+        // Refused by default, read back or not.
+        assert!(shadewire_mtlx::to_ir(&written, None, None, &IrOptions::default(), &Default::default()).is_err());
+    }
+}

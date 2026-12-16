@@ -26,7 +26,7 @@ pub use element::Element;
 pub use index::Index;
 pub use library::Library;
 pub use material_ir::MaterialIr;
-pub use options::{DEFAULT_MODELS, IrOptions};
+pub use options::{DEFAULT_MODELS, IrOptions, Stubs};
 pub use resolve_nodedef::resolve_nodedef;
 pub use surface::ShaderNode;
 pub use synthetic::Synthetic;

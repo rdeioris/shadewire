@@ -28,6 +28,34 @@ pub struct IrOptions {
     /// run-time mask or shift) are drawn from cell noise, and noise built on them that a host noise stands in for
     /// (vMaterials' `flake_noise`) is that noise. Random as the original, not its numbers.
     pub hashes_as_noise: bool,
+    /// What a MaterialX node whose nodedef has no implementation for the target becomes.
+    pub stubs: Stubs,
+}
+
+/// What MaterialX elaboration does with a node whose nodedef has no implementation (`IrOptions::stubs`).
+/// Lowerings that create stubs on purpose create them whatever this says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Stubs {
+    /// The node is an error ("no implementation for ND_..."), so a typo in a node name never becomes a host call.
+    #[default]
+    Refuse,
+    /// The node is a host stub call (`NodeKind::Stub`): every such node (`None`), or only those whose node name
+    /// is listed or starts with a listed prefix ending in `*` (`"unreal_vt_*"`).
+    Host(Option<Vec<String>>),
+}
+
+impl Stubs {
+    /// Whether a node of category `node` without implementation becomes a stub call.
+    pub fn accepts(&self, node: &str) -> bool {
+        match self {
+            Stubs::Refuse => false,
+            Stubs::Host(None) => true,
+            Stubs::Host(Some(names)) => names.iter().any(|n| match n.strip_suffix('*') {
+                Some(prefix) => node.starts_with(prefix),
+                None => n == node,
+            }),
+        }
+    }
 }
 
 impl Default for IrOptions {
@@ -47,6 +75,7 @@ impl IrOptions {
             distill: false,
             distill_weighted_grazing: false,
             hashes_as_noise: false,
+            stubs: Stubs::Refuse,
         }
     }
 }
@@ -63,6 +92,16 @@ mod tests {
         assert!(o.values_as_uniforms);
         assert_eq!(o.max_nodes, None);
         assert!(!o.distill);
+        assert_eq!(o.stubs, Stubs::Refuse);
+    }
+
+    #[test]
+    fn stubs_accept_listed_names_and_prefixes() {
+        let listed = Stubs::Host(Some(vec!["unreal_vt_*".into(), "probe".into()]));
+        assert!(listed.accepts("unreal_vt_RVT_Env") && listed.accepts("probe"));
+        assert!(!listed.accepts("probe2") && !listed.accepts("unreal_other"));
+        assert!(Stubs::Host(None).accepts("anything"));
+        assert!(!Stubs::Refuse.accepts("anything"));
     }
 
     #[test]
