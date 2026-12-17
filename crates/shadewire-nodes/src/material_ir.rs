@@ -13,6 +13,10 @@ pub struct MaterialIr {
     pub warnings: Vec<String>,
 }
 
+/// A nodedef's implementation lowered to the IR as a function: its `dag` has the nodedef's signature
+/// (`Dag::signature`), and compiles to `shadewire_fn_<name>`.
+pub type FunctionIr = MaterialIr;
+
 impl MaterialIr {
     /// The IR with the front end's `warnings`, then the distiller's notes from `dag.approximations` (see
     /// `surface::distill`): a host reading only the warnings still learns what distilling dropped.

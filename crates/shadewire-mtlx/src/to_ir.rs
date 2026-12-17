@@ -5,11 +5,12 @@ use shadewire::{Error, SourceInfo};
 use crate::include::{Resolver, resolve_includes};
 use crate::upgrade::{upgrade, upgrade_elements};
 use shadewire_nodes::document::build::build;
-use shadewire_nodes::elaborate::elaborate;
+use shadewire_nodes::elaborate::function::elaborate_function;
+use shadewire_nodes::elaborate::{self, elaborate};
 use shadewire_nodes::library::standard;
 use shadewire_nodes::parse::parse_str;
 use shadewire_nodes::version::document_version;
-use shadewire_nodes::{IrOptions, MaterialIr};
+use shadewire_nodes::{FunctionIr, IrOptions, MaterialIr};
 
 /// MaterialX text to the IR: parse, includes, build, upgrade (1.37 on the element tree, before the build), elaborate.
 /// Not optimized.
@@ -23,15 +24,47 @@ pub fn to_ir(
     options: &IrOptions,
     resolver: &Resolver,
 ) -> Result<MaterialIr, Error> {
+    let (document, source) = read(text, location, resolver)?;
+    let dag = elaborate(&document, standard(), options, material)?;
+    Ok(MaterialIr::new(dag, source, Vec::new()))
+}
+
+/// The implementation of nodedef `nodedef` (a `<nodegraph nodedef=...>` in `text`, its includes or the standard
+/// library) as a function: its parameters the nodedef's inputs (`NodeKind::Param`), its fields the nodedef's
+/// outputs, its `dag.signature` the nodedef's, equal to a stub of it (`Stubs::Host`). Not optimized. A host links a
+/// stub call to the function by nodedef name; two declarations of one nodedef that differ are not the same
+/// function (`StubDecl` equality is the check).
+pub fn function_ir(
+    text: &str,
+    location: Option<&str>,
+    nodedef: &str,
+    options: &IrOptions,
+    resolver: &Resolver,
+) -> Result<FunctionIr, Error> {
+    let (document, source) = read(text, location, resolver)?;
+    let dag = elaborate_function(&document, standard(), options, nodedef)?;
+    Ok(FunctionIr::new(dag, source, Vec::new()))
+}
+
+/// The nodedefs `text` (with its includes) implements with nodegraphs, in document order: what a host can compile
+/// with [`function_ir`].
+pub fn implemented_nodedefs(text: &str, location: Option<&str>, resolver: &Resolver) -> Result<Vec<String>, Error> {
+    let (document, _) = read(text, location, resolver)?;
+    Ok(elaborate::function::implemented_nodedefs(&document))
+}
+
+/// Parse, includes, build and upgrade, as `to_ir` does.
+fn read(
+    text: &str,
+    location: Option<&str>,
+    resolver: &Resolver,
+) -> Result<(shadewire_nodes::Document, SourceInfo), Error> {
     let root = parse_str(text, location)?;
     let mut root = resolve_includes(root, location, resolver)?;
     let (major, minor) = document_version(&root)?;
     upgrade_elements(&mut root, standard());
-    let document = build(&root, location)?;
-    let document = upgrade(document)?;
-    let dag = elaborate(&document, standard(), options, material)?;
-    let source = SourceInfo { source: "mtlx".to_string(), mtlx_version: format!("{major}.{minor}") };
-    Ok(MaterialIr::new(dag, source, Vec::new()))
+    let document = upgrade(build(&root, location)?)?;
+    Ok((document, SourceInfo { source: "mtlx".to_string(), mtlx_version: format!("{major}.{minor}") }))
 }
 
 /// The names of the document's materials (`surfacematerial` nodes), in document order.

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use shadewire::{Dag, Error, Location, Node, NodeId, NodeKind};
+use shadewire::{Dag, Error, Location, Node, NodeId, NodeKind, StubDecl};
 use shadewire_nodes::Index;
 
 use super::WriteOptions;
@@ -75,7 +75,10 @@ pub fn write_patterns<'a>(
         stub_calls: HashMap::new(),
         stubs_written: Vec::new(),
     };
-    patterns.name_uniforms(dag);
+    match &dag.signature {
+        Some(signature) => patterns.name_params(dag, signature),
+        None => patterns.name_uniforms(dag),
+    }
     let mut shader_only: HashMap<NodeId, usize> = HashMap::new();
     for id in shader_reads(dag, index) {
         *shader_only.entry(id).or_insert(0) += 1;
@@ -102,6 +105,7 @@ pub fn write_patterns<'a>(
         match &node.kind {
             NodeKind::Const(_) | NodeKind::Context(_) if pattern_read => patterns.write_leaf(dag, id),
             NodeKind::Const(_) | NodeKind::Context(_) => {}
+            NodeKind::Uniform { .. } if dag.signature.is_some() && pattern_read => patterns.write_leaf(dag, id),
             NodeKind::Uniform { .. } if pattern_read || readers == 0 => patterns.write_uniform(id),
             NodeKind::Uniform { .. } => {}
             // A function's input is read through `interfacename`.
@@ -136,6 +140,33 @@ impl<'a> Patterns<'a> {
         }
     }
 
+    /// A function's inputs are its nodedef's, which its nodegraph reads by `interfacename`, and its outputs are the
+    /// nodedef's: their names are reserved. A uniform, which an implementation cannot have as an input of its own,
+    /// is written as a constant.
+    fn name_params(&mut self, dag: &'a Dag, signature: &'a StubDecl) {
+        for (name, _) in &signature.inputs {
+            self.names.reserve(name);
+        }
+        for (name, _, _) in &signature.outputs {
+            self.names.reserve(name);
+        }
+        for (position, node) in dag.nodes.iter().enumerate() {
+            let id = NodeId(position as u32);
+            match &node.kind {
+                NodeKind::Param(index) => {
+                    let name = signature.inputs[*index].0.as_str();
+                    self.uniform_names.insert(id, name);
+                    self.node_names.insert(id, name.to_string());
+                }
+                NodeKind::Uniform { name, .. } => self.warnings.push(format!(
+                    "uniform {name} written as a constant: the implementation of {} has no inputs of its own",
+                    signature.origin
+                )),
+                _ => {}
+            }
+        }
+    }
+
     /// Writes a uniform's nodegraph input, once.
     pub(super) fn write_uniform(&mut self, id: NodeId) {
         if let Some(element) = self.pending_uniforms.remove(&id) {
@@ -158,6 +189,12 @@ impl<'a> Patterns<'a> {
             NodeKind::Context(read) => {
                 let name = self.node_name(node, context_category(read), id.index());
                 let element = context_element(&name, read, &dag.geomprop_defaults);
+                (name, element)
+            }
+            // Only in a function (`name_params`).
+            NodeKind::Uniform { value, .. } => {
+                let name = self.node_name(node, "constant", id.index());
+                let element = constant_element(&name, node.ty, value);
                 (name, element)
             }
             _ => return,

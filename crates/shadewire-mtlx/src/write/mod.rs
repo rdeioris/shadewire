@@ -14,7 +14,7 @@ pub(crate) mod surface;
 pub mod values;
 pub(crate) mod xml;
 
-use shadewire::{Dag, Error};
+use shadewire::{Dag, Error, StubDecl};
 use shadewire_nodes::Index;
 use shadewire_nodes::document::empty_document;
 use shadewire_nodes::library::standard;
@@ -57,7 +57,13 @@ pub struct Written {
 /// The dag as a MaterialX document: the nodegraph `NG_{name}` (when it has any element), the shader level, and
 /// the `surfacematerial` `{name}`, `name` the sanitized `options.name`. Library nodes and folded colorspace
 /// conversions are written from the dag's compounds, so an optimized dag (which has none) writes as leaf ops.
+///
+/// A function (`Dag::signature`) is written as its nodedef and the nodegraph implementing it, `NG_{node}`, whose
+/// outputs are the nodedef's; `options.name` is not used.
 pub fn from_ir(dag: &Dag, options: &WriteOptions) -> Result<Written, Error> {
+    if let Some(signature) = &dag.signature {
+        return write_function(dag, signature, options);
+    }
     let index = Index::new(empty_document(), standard());
     let plan = plan(dag, &index, options.inline);
     let mut names = Names::new();
@@ -86,6 +92,53 @@ pub fn from_ir(dag: &Dag, options: &WriteOptions) -> Result<Written, Error> {
     document.children.extend(shader_level);
     let shader = input("surfaceshader", "surfaceshader", &Source::Node { name: shader_name, output: None });
     document.push(Element::new("surfacematerial").attr("name", &name).attr("type", "material").child(shader));
+    document.children.extend(declarations);
+    Ok(Written { text: to_text(&document), warnings: patterns.warnings })
+}
+
+/// A function as its nodedef (`stub_nodedef`) and the nodegraph implementing it: the nodedef's inputs read by
+/// `interfacename`, an output per nodedef output.
+fn write_function(dag: &Dag, signature: &StubDecl, options: &WriteOptions) -> Result<Written, Error> {
+    let index = Index::new(empty_document(), standard());
+    let plan = plan(dag, &index, options.inline);
+    let mut names = Names::new();
+    names.reserve(&signature.origin);
+    let mut patterns = write_patterns(dag, &plan, &index, options, &mut names)?;
+    let graph_name = names.unique(&format!("NG_{}", signature.name));
+    // `reach` names an output after its field unless the name is taken, which `name_params` made every output
+    // name: each is renamed, or copied when an earlier output reads the same node.
+    let mut renamed: Vec<(String, String)> = Vec::new();
+    for field in &dag.surface.fields {
+        let patterns::Reach::Output(reached) = patterns.reach(field.node, &field.name, false, dag)? else {
+            unreachable!("a reach without a value is an output")
+        };
+        let named = |e: &Element, name: &str| e.attrs.iter().any(|(k, v)| k == "name" && v == name);
+        match renamed.iter().find(|(from, _)| *from == reached) {
+            Some((_, first)) => {
+                let first = patterns.outputs.iter().find(|e| named(e, first)).expect("the output was written").clone();
+                patterns.outputs.push(first.attr("name", &field.name));
+            }
+            None => {
+                let output = patterns.outputs.iter_mut().find(|e| named(e, &reached)).expect("reach wrote it");
+                *output = output.clone().attr("name", &field.name);
+                renamed.push((reached, field.name.clone()));
+            }
+        }
+    }
+    let mut document = Element::new("materialx").attr("version", "1.39");
+    document.children.extend(patterns.stubs_written.iter().map(|s| stub_nodedef(&dag.stubs[*s])));
+    document.push(stub_nodedef(signature));
+    let graph: Vec<Element> = patterns.nodes.iter().chain(&patterns.outputs).cloned().collect();
+    let mut used: Vec<&str> = Vec::new();
+    for tag in graph.iter().map(|e| e.tag.as_str()).filter(|tag| is_shadewire_category(tag)) {
+        if !used.contains(&tag) {
+            used.push(tag);
+        }
+    }
+    let declarations = if options.embed_shadewire_defs { shadewire_declarations(&used) } else { Vec::new() };
+    let mut nodegraph = Element::new("nodegraph").attr("name", &graph_name).attr("nodedef", &signature.origin);
+    nodegraph.children = graph;
+    document.push(nodegraph);
     document.children.extend(declarations);
     Ok(Written { text: to_text(&document), warnings: patterns.warnings })
 }

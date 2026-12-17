@@ -234,6 +234,56 @@ const STUBS: &str = r#"<materialx version="1.39">
   <surfacematerial name="mat" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s" /></surfacematerial>
 </materialx>"#;
 
+const FUNCTION: &str = r#"<materialx version="1.39">
+  <nodedef name="ND_probe" node="probe">
+    <input name="position" type="vector3" value="0, 0, 0" />
+    <input name="scale" type="float" value="2" />
+    <output name="color" type="color3" default="0.25, 0.5, 0.75" />
+    <output name="height" type="float" default="0" />
+    <output name="again" type="float" default="0" />
+  </nodedef>
+  <nodegraph name="NG_probe" nodedef="ND_probe">
+    <separate3 name="split" type="multioutput"><input name="in" type="vector3" interfacename="position" /></separate3>
+    <multiply name="h" type="float">
+      <input name="in1" type="float" nodename="split" output="outz" />
+      <input name="in2" type="float" interfacename="scale" />
+    </multiply>
+    <texcoord name="uv" type="vector2" />
+    <image name="img" type="color3">
+      <input name="file" type="filename" value="probe.png" />
+      <input name="texcoord" type="vector2" nodename="uv" />
+    </image>
+    <output name="color" type="color3" nodename="img" />
+    <output name="height" type="float" nodename="h" />
+    <output name="again" type="float" nodename="h" />
+  </nodegraph>
+</materialx>"#;
+
+#[test]
+fn a_function_survives_a_round_trip() {
+    let read = |text: &str| {
+        shadewire_mtlx::function_ir(text, None, "ND_probe", &IrOptions::default(), &Default::default())
+            .unwrap_or_else(|e| panic!("{e}\n{text}"))
+            .dag
+    };
+    for optimized in [false, true] {
+        let a = read(FUNCTION);
+        let a = if optimized { shadewire::optimize::optimize(&a) } else { a };
+        let written = shadewire_mtlx::from_ir(&a, &WriteOptions::default()).unwrap();
+        let text = &written.text;
+        assert!(written.warnings.is_empty(), "{:?}", written.warnings);
+        assert_eq!(text.matches(r#"<nodedef name="ND_probe" node="probe">"#).count(), 1, "{text}");
+        assert!(text.contains(r#"<nodegraph name="NG_probe" nodedef="ND_probe">"#), "{text}");
+        assert!(text.contains(r#"interfacename="position""#), "{text}");
+        for output in ["color", "height", "again"] {
+            assert_eq!(text.matches(&format!(r#"<output name="{output}""#)).count(), 2, "{output}:\n{text}");
+        }
+        assert!(!text.contains("surfacematerial"), "{text}");
+        assert_eq!(shadewire_mtlx::implemented_nodedefs(text, None, &Default::default()).unwrap(), ["ND_probe"]);
+        common::assert_same_material(&a, &read(text), text);
+    }
+}
+
 #[test]
 fn host_stubs_survive_a_round_trip() {
     let options = IrOptions { stubs: shadewire_nodes::Stubs::Host(None), ..IrOptions::default() };

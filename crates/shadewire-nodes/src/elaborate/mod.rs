@@ -5,6 +5,7 @@
 pub mod colorspace;
 pub mod defaults;
 pub mod fold;
+pub mod function;
 pub mod hextile;
 pub mod image;
 pub mod image_grad;
@@ -30,6 +31,8 @@ mod convert_tests;
 mod cycle_tests;
 #[cfg(test)]
 mod depth_tests;
+#[cfg(test)]
+mod function_tests;
 #[cfg(test)]
 mod geomprop_tests;
 #[cfg(test)]

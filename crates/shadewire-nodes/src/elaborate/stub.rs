@@ -56,7 +56,7 @@ impl<'a> Elaborator<'a> {
 
     /// The nodedef as a stub declaration: every input and output of a value type, outputs with their `default`
     /// (or `value`) or zero.
-    fn stub_decl(&self, nd: &NodeDef, at: &Location) -> Result<StubDecl, Error> {
+    pub(crate) fn stub_decl(&self, nd: &NodeDef, at: &Location) -> Result<StubDecl, Error> {
         if !valid_stub_name(&nd.node) {
             return Err(Error::BadValue {
                 at: at.clone(),
