@@ -61,9 +61,108 @@ pub struct Written {
 /// A function (`Dag::signature`) is written as its nodedef and the nodegraph implementing it, `NG_{node}`, whose
 /// outputs are the nodedef's; `options.name` is not used.
 pub fn from_ir(dag: &Dag, options: &WriteOptions) -> Result<Written, Error> {
-    if let Some(signature) = &dag.signature {
-        return write_function(dag, signature, options);
+    from_ir_with_functions(dag, &[], options)
+}
+
+/// The parts of a document one dag writes: nodedefs, the elements after them, the Shadewire categories it uses.
+struct Parts {
+    nodedefs: Vec<Element>,
+    body: Vec<Element>,
+    used: Vec<String>,
+    warnings: Vec<String>,
+}
+
+/// [`from_ir`] of a material with nodedefs' implementations (`functions`, each a `Dag::function`) in its document:
+/// each function's nodedef and `<nodegraph nodedef=...>` after the material, as [`from_ir`] writes a function
+/// alone. A nodedef the material's stubs and a function both declare is written once; declared differently, or
+/// implemented twice, it is an error.
+pub fn from_ir_with_functions(dag: &Dag, functions: &[Dag], options: &WriteOptions) -> Result<Written, Error> {
+    let mut all = vec![match &dag.signature {
+        Some(signature) => function_parts(dag, signature, options)?,
+        None => material_parts(dag, options)?,
+    }];
+    for function in functions {
+        let Some(signature) = &function.signature else {
+            let at = shadewire::Location { file: None, line: 0, path: function.surface.model.clone(), source: None };
+            return Err(Error::BadValue { at, message: "only a function is written beside a material".to_string() });
+        };
+        all.push(function_parts(function, signature, options)?);
     }
+    let mut document = Element::new("materialx").attr("version", "1.39");
+    let mut taken: Vec<String> = Vec::new();
+    let name_of = |e: &Element| e.attrs.iter().find(|(k, _)| k == "name").map(|(_, v)| v.clone()).unwrap_or_default();
+    for nodedef in all.iter().flat_map(|p| &p.nodedefs) {
+        let name = name_of(nodedef);
+        match document.children.iter().find(|e| name_of(e) == name) {
+            Some(existing) if existing == nodedef => {}
+            Some(_) => {
+                let at = shadewire::Location { file: None, line: 0, path: name.clone(), source: None };
+                return Err(Error::BadValue { at, message: format!("{name} is declared twice, differently") });
+            }
+            None => {
+                taken.push(name);
+                document.push(nodedef.clone());
+            }
+        }
+    }
+    let mut used: Vec<String> = Vec::new();
+    let mut warnings = Vec::new();
+    let mut implemented: Vec<String> = Vec::new();
+    for parts in all {
+        for mut element in parts.body {
+            let nodedef = match element.tag == "nodegraph" {
+                true => element.attrs.iter().find(|(k, _)| k == "nodedef").map(|(_, v)| v.clone()),
+                false => None,
+            };
+            if let Some(nodedef) = &nodedef {
+                if implemented.contains(nodedef) {
+                    let at = shadewire::Location { file: None, line: 0, path: nodedef.clone(), source: None };
+                    return Err(Error::BadValue { at, message: format!("{nodedef} is implemented twice") });
+                }
+                implemented.push(nodedef.clone());
+            }
+            // Keep every top-level name unique. Nothing refers to a function's nodegraph by name, so it can be
+            // renamed; the material's elements refer to each other.
+            let name = name_of(&element);
+            if taken.contains(&name) {
+                if nodedef.is_none() {
+                    let at = shadewire::Location { file: None, line: 0, path: name.clone(), source: None };
+                    return Err(Error::BadValue { at, message: format!("{name} names two elements") });
+                }
+                let unique = (2..).map(|i| format!("{name}_{i}")).find(|n| !taken.contains(n)).expect("a free name");
+                element = element.attr("name", &unique);
+                taken.push(unique);
+            } else {
+                taken.push(name);
+            }
+            document.push(element);
+        }
+        for tag in parts.used {
+            if !used.contains(&tag) {
+                used.push(tag);
+            }
+        }
+        warnings.extend(parts.warnings);
+    }
+    if options.embed_shadewire_defs {
+        let used: Vec<&str> = used.iter().map(String::as_str).collect();
+        document.children.extend(shadewire_declarations(&used));
+    }
+    Ok(Written { text: to_text(&document), warnings })
+}
+
+/// The Shadewire categories among `graph`'s tags, each once.
+fn shadewire_categories(graph: &[Element]) -> Vec<String> {
+    let mut used: Vec<String> = Vec::new();
+    for tag in graph.iter().map(|e| e.tag.as_str()).filter(|tag| is_shadewire_category(tag)) {
+        if !used.iter().any(|u| u == tag) {
+            used.push(tag.to_string());
+        }
+    }
+    used
+}
+
+fn material_parts(dag: &Dag, options: &WriteOptions) -> Result<Parts, Error> {
     let index = Index::new(empty_document(), standard());
     let plan = plan(dag, &index, options.inline);
     let mut names = Names::new();
@@ -73,32 +172,25 @@ pub fn from_ir(dag: &Dag, options: &WriteOptions) -> Result<Written, Error> {
     let shader_name = names.unique(&format!("{name}_shader"));
     let shader_level = write_surface(dag, &index, &mut patterns, &mut names, &name, &shader_name)?;
     write_extra_fields(dag, &index, &mut patterns)?;
-    let mut document = Element::new("materialx").attr("version", "1.39");
     // The host stubs called, as nodedefs without implementation.
-    document.children.extend(patterns.stubs_written.iter().map(|s| stub_nodedef(&dag.stubs[*s])));
+    let nodedefs = patterns.stubs_written.iter().map(|s| stub_nodedef(&dag.stubs[*s])).collect();
     let graph: Vec<Element> = patterns.inputs.iter().chain(&patterns.nodes).chain(&patterns.outputs).cloned().collect();
-    let mut used: Vec<&str> = Vec::new();
-    for tag in graph.iter().map(|e| e.tag.as_str()).filter(|tag| is_shadewire_category(tag)) {
-        if !used.contains(&tag) {
-            used.push(tag);
-        }
-    }
-    let declarations = if options.embed_shadewire_defs { shadewire_declarations(&used) } else { Vec::new() };
+    let used = shadewire_categories(&graph);
+    let mut body = Vec::new();
     if !graph.is_empty() {
         let mut nodegraph = Element::new("nodegraph").attr("name", &patterns.graph_name);
         nodegraph.children = graph;
-        document.push(nodegraph);
+        body.push(nodegraph);
     }
-    document.children.extend(shader_level);
+    body.extend(shader_level);
     let shader = input("surfaceshader", "surfaceshader", &Source::Node { name: shader_name, output: None });
-    document.push(Element::new("surfacematerial").attr("name", &name).attr("type", "material").child(shader));
-    document.children.extend(declarations);
-    Ok(Written { text: to_text(&document), warnings: patterns.warnings })
+    body.push(Element::new("surfacematerial").attr("name", &name).attr("type", "material").child(shader));
+    Ok(Parts { nodedefs, body, used, warnings: patterns.warnings })
 }
 
 /// A function as its nodedef (`stub_nodedef`) and the nodegraph implementing it: the nodedef's inputs read by
 /// `interfacename`, an output per nodedef output.
-fn write_function(dag: &Dag, signature: &StubDecl, options: &WriteOptions) -> Result<Written, Error> {
+fn function_parts(dag: &Dag, signature: &StubDecl, options: &WriteOptions) -> Result<Parts, Error> {
     let index = Index::new(empty_document(), standard());
     let plan = plan(dag, &index, options.inline);
     let mut names = Names::new();
@@ -125,22 +217,13 @@ fn write_function(dag: &Dag, signature: &StubDecl, options: &WriteOptions) -> Re
             }
         }
     }
-    let mut document = Element::new("materialx").attr("version", "1.39");
-    document.children.extend(patterns.stubs_written.iter().map(|s| stub_nodedef(&dag.stubs[*s])));
-    document.push(stub_nodedef(signature));
+    let mut nodedefs: Vec<Element> = patterns.stubs_written.iter().map(|s| stub_nodedef(&dag.stubs[*s])).collect();
+    nodedefs.push(stub_nodedef(signature));
     let graph: Vec<Element> = patterns.nodes.iter().chain(&patterns.outputs).cloned().collect();
-    let mut used: Vec<&str> = Vec::new();
-    for tag in graph.iter().map(|e| e.tag.as_str()).filter(|tag| is_shadewire_category(tag)) {
-        if !used.contains(&tag) {
-            used.push(tag);
-        }
-    }
-    let declarations = if options.embed_shadewire_defs { shadewire_declarations(&used) } else { Vec::new() };
+    let used = shadewire_categories(&graph);
     let mut nodegraph = Element::new("nodegraph").attr("name", &graph_name).attr("nodedef", &signature.origin);
     nodegraph.children = graph;
-    document.push(nodegraph);
-    document.children.extend(declarations);
-    Ok(Written { text: to_text(&document), warnings: patterns.warnings })
+    Ok(Parts { nodedefs, body: vec![nodegraph], used, warnings: patterns.warnings })
 }
 
 /// The surface fields the shader does not read (`shader::extra_fields`) as nodegraph outputs named after them. A

@@ -16,4 +16,4 @@ pub use include::{ResolveFn, Resolved, Resolver};
 /// The options type of [`to_ir`], re-exported so a MaterialX user needs one crate.
 pub use shadewire_nodes::{FunctionIr, IrOptions, MaterialIr};
 pub use to_ir::{function_ir, implemented_nodedefs, material_names, to_ir};
-pub use write::{WriteOptions, Written, from_ir};
+pub use write::{WriteOptions, Written, from_ir, from_ir_with_functions};

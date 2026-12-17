@@ -308,3 +308,32 @@ fn host_stubs_survive_a_round_trip() {
         assert!(shadewire_mtlx::to_ir(&written, None, None, &IrOptions::default(), &Default::default()).is_err());
     }
 }
+
+#[test]
+fn a_material_document_ships_its_functions() {
+    let function = shadewire_mtlx::function_ir(FUNCTION, None, "ND_probe", &IrOptions::default(), &Default::default())
+        .unwrap()
+        .dag;
+    let material_text = r#"<materialx version="1.39">
+  <surface_unlit name="s" type="surfaceshader"><input name="emission" type="float" value="0.5"/></surface_unlit>
+  <surfacematerial name="m" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s"/></surfacematerial>
+</materialx>"#;
+    let material =
+        shadewire_mtlx::to_ir(material_text, None, None, &IrOptions::default(), &Default::default()).unwrap().dag;
+    let options = WriteOptions { name: "probe".into(), ..WriteOptions::default() };
+    let written = shadewire_mtlx::from_ir_with_functions(&material, std::slice::from_ref(&function), &options).unwrap();
+    let text = &written.text;
+    assert_eq!(text.matches(r#"<nodedef name="ND_probe""#).count(), 1, "{text}");
+    assert!(text.contains(r#"<surfacematerial name="probe""#), "{text}");
+    assert!(text.contains(r#"nodedef="ND_probe">"#), "{text}");
+    assert_eq!(shadewire_mtlx::implemented_nodedefs(text, None, &Default::default()).unwrap(), ["ND_probe"]);
+    let back = shadewire_mtlx::to_ir(text, None, None, &IrOptions::default(), &Default::default()).unwrap().dag;
+    assert_same_material(&material, &back, text);
+    let back = shadewire_mtlx::function_ir(text, None, "ND_probe", &IrOptions::default(), &Default::default());
+    assert_same_material(&function, &back.unwrap().dag, text);
+
+    // One implementation per nodedef, and only functions beside the material.
+    let twice = [function.clone(), function.clone()];
+    assert!(shadewire_mtlx::from_ir_with_functions(&material, &twice, &options).is_err());
+    assert!(shadewire_mtlx::from_ir_with_functions(&material, std::slice::from_ref(&material), &options).is_err());
+}
