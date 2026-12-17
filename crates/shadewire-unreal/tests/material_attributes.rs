@@ -1,6 +1,6 @@
 //! Materials that use material attributes reach their pins through static switches, SetMaterialAttributes and
 //! BlendMaterialAttributes, not only through a MakeMaterialAttributes: each case is the same material as one that
-//! links the pins directly. Unreal's rock masters (M_Master_Rock) switch between a blend toward a runtime virtual
+//! links the pins directly. Some Unreal rock master materials switch between a blend toward a runtime virtual
 //! texture and their own attributes, and were read as Unreal's default surface.
 
 use serde_json::{Value, json};
