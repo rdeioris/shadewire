@@ -2,6 +2,7 @@
 
 #include "ShadewireExport.h"
 #include "ShadewireJson.h"
+#include "ShadewireLandscapeLibrary.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -10,6 +11,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "LandscapeComponent.h"
+#include "LandscapeProxy.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -97,12 +99,41 @@ namespace
 	 * the functions of its list. `bindings.json` lists each document's primitives: the binding is the link between
 	 * the virtual textures' writers and their documents.
 	 */
-	int32 ExportLevel(const FString& LevelPath, const FShadewireExportOptions& BaseOptions)
+	/**
+	 * The level at `LevelPath`, loaded. Its components are not registered, so their world transforms are computed
+	 * here: a landscape's transform (its virtual texture functions, its vertices) needs them.
+	 */
+	UWorld* LoadLevel(const FString& LevelPath)
 	{
 		UWorld* World = LoadObject<UWorld>(nullptr, *LevelPath);
 		if (!World || !World->PersistentLevel)
 		{
 			UE_LOG(LogShadewire, Error, TEXT("No level at %s"), *LevelPath);
+			return nullptr;
+		}
+		for (AActor* Actor : World->PersistentLevel->Actors)
+		{
+			if (!Actor)
+			{
+				continue;
+			}
+			TInlineComponentArray<USceneComponent*> Components(Actor);
+			for (USceneComponent* Component : Components)
+			{
+				if (!Component->IsRegistered())
+				{
+					Component->UpdateComponentToWorld();
+				}
+			}
+		}
+		return World;
+	}
+
+	int32 ExportLevel(const FString& LevelPath, const FShadewireExportOptions& BaseOptions)
+	{
+		UWorld* World = LoadLevel(LevelPath);
+		if (!World)
+		{
 			return 1;
 		}
 		TArray<FVariant> Variants;
@@ -136,16 +167,12 @@ namespace
 		}
 
 		int32 Failures = 0;
-		TMap<UMaterialInterface*, int32> Lists;
+		FShadewireDocumentNames Names;
 		for (FVariant& Variant : Variants)
 		{
 			FShadewireExportOptions Options = BaseOptions;
 			Options.Writer = Variant.Writer;
-			Options.BaseName = Variant.Material->GetName();
-			if (Variant.Writer.Writes.Num() > 0)
-			{
-				Options.BaseName += FString::Printf(TEXT("_vt%d"), ++Lists.FindOrAdd(Variant.Material));
-			}
+			Options.BaseName = Names.Name(Variant.Material, Variant.Writer);
 			const FShadewireExportResult Result = ShadewireExport(Variant.Material, Options);
 			for (const FString& Warning : Result.Warnings)
 			{
@@ -215,6 +242,48 @@ namespace
 		}
 		return Failures ? 1 : 0;
 	}
+
+	/**
+	 * `-landscape=` with `-level=`: the level's landscape actor of that label or name as a USD layer
+	 * (UShadewireLandscapeLibrary::ExportLandscapeUsd), at `-usd=<file>`, else `<out>/<label>.usdc`, at `-lod=`.
+	 */
+	int32 ExportLandscape(const FString& LevelPath, const FString& Name, const TMap<FString, FString>& Params)
+	{
+		UWorld* World = LoadLevel(LevelPath);
+		if (!World)
+		{
+			return 1;
+		}
+		ALandscapeProxy* Landscape = nullptr;
+		for (AActor* Actor : World->PersistentLevel->Actors)
+		{
+			ALandscapeProxy* Proxy = Cast<ALandscapeProxy>(Actor);
+			if (Proxy && (Proxy->GetActorLabel() == Name || Proxy->GetName() == Name))
+			{
+				Landscape = Proxy;
+				break;
+			}
+		}
+		if (!Landscape)
+		{
+			UE_LOG(LogShadewire, Error, TEXT("No landscape %s in %s"), *Name, *LevelPath);
+			return 1;
+		}
+		FString Path = Params.FindRef(TEXT("usd"));
+		if (Path.IsEmpty())
+		{
+			const FString* Out = Params.Find(TEXT("out"));
+			if (!Out)
+			{
+				UE_LOG(LogShadewire, Error, TEXT("-landscape needs -usd=<file> or -out=<dir>"));
+				return 1;
+			}
+			Path = *Out / (Landscape->GetActorLabel() + TEXT(".usdc"));
+		}
+		Path = FPaths::ConvertRelativePathToFull(Path);
+		const int32 Lod = FCString::Atoi(*Params.FindRef(TEXT("lod"), TEXT("0")));
+		return UShadewireLandscapeLibrary::ExportLandscapeUsd(Landscape, Path, Lod) ? 0 : 1;
+	}
 }
 
 int32 UShadewireExportCommandlet::Main(const FString& CommandLine)
@@ -223,6 +292,17 @@ int32 UShadewireExportCommandlet::Main(const FString& CommandLine)
 	TArray<FString> Switches;
 	TMap<FString, FString> Params;
 	ParseCommandLine(*CommandLine, Tokens, Switches, Params);
+
+	if (const FString* Landscape = Params.Find(TEXT("landscape")))
+	{
+		const FString* Level = Params.Find(TEXT("level"));
+		if (!Level)
+		{
+			UE_LOG(LogShadewire, Error, TEXT("-landscape=<actor> needs -level=<level>"));
+			return 1;
+		}
+		return ExportLandscape(*Level, *Landscape, Params);
+	}
 
 	const FString* Out = Params.Find(TEXT("out"));
 	if (!Out)
