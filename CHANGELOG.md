@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Functions.** A nodedef's nodegraph implementation compiles as a function a host can call from the stub's body:
+  `shadewire_mtlx::function_ir` (C's `shadewire_mtlx_function_ir`, Python's `shadewire.mtlx.function_ir`) lowers
+  `<nodegraph nodedef=...>` to a `FunctionIr` of model `function`, its signature the stub's `StubDecl` in
+  `Dag::signature` and each nodedef input a `NodeKind::Param`; `implemented_nodedefs` lists what a document
+  implements. WGSL, GLSL, HLSL and MSL compile it to `shadewire_fn_<node>(inputs) -> <node>_out`, alone or, with
+  `compile_with_functions` (C's `shadewire_compile_with_functions`, Python's `functions=`), into a material's module
+  and its opacity module, with its resources named after it and bound after the material's. Its reflection has
+  `function` and `contract.function` in place of `contract.entry_points`; `Compiled::functions` (C's
+  `shadewire_compiled_function_reflection_json`, Python's `Compiled.functions`) has those of the functions compiled
+  beside a material. The MaterialX writer writes a function as its nodedef and nodegraph; the IR JSON has a
+  `signature` and `param` nodes; MDL and Godot refuse functions. The contract stays at version 1:
+  `entry_points` is only absent for a function.
 - **Host stubs.** A MaterialX node whose nodedef has no implementation can compile as a call of a function the host
   defines, instead of failing with "no implementation for ND_...": `IrOptions::stubs` is `Stubs::Refuse` (the
   default) or `Stubs::Host`, for every such node or only the node names listed (a name ending in `*` a prefix);

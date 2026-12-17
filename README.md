@@ -381,7 +381,8 @@ compiled = glsl.compile(ir, version=420)          # or shadewire.wgsl / .hlsl / 
 print(compiled.code, compiled.reflection["uniforms"])
 ```
 
-The module mirrors the crates: `shadewire.mtlx` (`to_ir`, `material_names`, `list_dependencies`, `from_ir`),
+The module mirrors the crates: `shadewire.mtlx` (`to_ir`, `material_names`, `function_ir`, `implemented_nodedefs`,
+`list_dependencies`, `from_ir`),
 `shadewire.blender` and `shadewire.mdl` (`to_ir`, `material_names`; `mdl.compile` writes an MDL module),
 `shadewire.Ir` (`optimize`, `dump`, `to_dict`, `model`, `structure_hash`) and one `compile` per back end, each returning a
 `Compiled` (`code`, `language`, `reflection`, `model_struct`). `mtlx.from_ir(ir, inline=False, name="material")`
@@ -437,7 +438,8 @@ and lighting the model struct itself) reads `reflection.contract`:
 - `model` and `struct`: the shading model and the struct `shadewire_eval_surface()` returns; `fields`: its members
   in declaration order, each `{name, type}` (the name as the code spells it).
 - `entry_points`: `shadewire_eval_surface() -> <struct>`, `shadewire_eval_opacity() -> f32` and
-  `shadewire_eval_coverage() -> f32`.
+  `shadewire_eval_coverage() -> f32`. Absent for a function (below), which has `function` instead:
+  `shadewire_fn_<node>`, as a `host_functions` entry.
 - `host_functions`: every `shadewire_host_*` and `shadewire_stub_*` function the code calls, sorted, each
   `{name, params, returns}`. `returns` is a type name, or for a stub `{struct, fields}`: the struct the code declares
   and its members in order.
@@ -471,6 +473,25 @@ WGSL, which cannot declare a function without its body, the host defines it in t
 `approximations`). A stub is pure: the optimizer merges equal calls and drops unused ones but never evaluates one.
 With host derivatives a stub output's derivative is 0; a texture whose lookup coordinates depend on one has
 `derivative_through_stub` in `textures`. The MaterialX writer writes the nodedef, without implementation, and the call.
+
+**Functions.** A host that has the implementation of a stubbed nodedef as a MaterialX nodegraph (`<nodegraph
+nodedef="ND_probe">`, in the document, an include or another document) can compile it once and define the stub as
+a call of it. `shadewire_mtlx::function_ir(text, location, nodedef, options, resolver)` lowers the implementation
+to a `FunctionIr`: model `function`, the signature (the same `StubDecl` the stub has) in `Dag::signature`, each
+nodedef input a `NodeKind::Param` node and the nodegraph's outputs the fields; `implemented_nodedefs` lists the
+nodedefs a document implements. WGSL, GLSL, HLSL and MSL compile it to `<node>_out shadewire_fn_<node>(inputs...)`,
+with the stub's struct and parameters, and no entry points or opacity module. `compile_with_functions(material,
+functions, ...)` (C's `shadewire_compile_with_functions`, Python's `functions=`) writes functions into the
+material's module, the struct once, so the host's stub body is `return shadewire_fn_probe(position);`; the opacity
+module has the functions of the stubs it calls. A function's resources are its own, named after it
+(`shadewire_fn_probe_u`, `shadewire_fn_probe_t0`, ...) and bound after the material's, each function's after the
+one before; its reflection (`Compiled::functions`; C's `shadewire_compiled_function_reflection_json`; Python's
+`Compiled.functions`) lists them, the host functions it calls, and `function`. In MSL, where resources are
+parameters, `shadewire_fn_<node>` takes its own after its inputs. A function and the material's stub must declare
+the nodedef alike, and a function of a nodedef the material does not call is compiled all the same. The
+implementation is lowered with its authored values as constants, not uniforms; the MaterialX writer writes a
+function back as the nodedef and its `<nodegraph nodedef=...>`. MDL and Godot, which have no host to call, refuse a
+function.
 
 **Coverage, for hashed transparency.** A surface that transmits light does not hide what is behind it, but dithered
 coverage can only draw it or not. `shadewire_eval_coverage()` is the opacity less what the dielectric base lets
