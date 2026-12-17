@@ -1,4 +1,4 @@
-use crate::{Dag, NodeKind, Value};
+use crate::{Dag, NodeKind, StubDecl, Value};
 
 /// 64-bit FNV-1a, written out so the hash does not depend on the standard library.
 struct Fnv(u64);
@@ -34,6 +34,22 @@ impl Fnv {
 
     fn float(&mut self, x: f32) {
         self.bytes(&x.to_bits().to_le_bytes());
+    }
+
+    /// A stub's or function's name, inputs and outputs with their defaults.
+    fn declaration(&mut self, decl: &StubDecl) {
+        self.text(&decl.name);
+        self.number(decl.inputs.len() as u64);
+        for (name, ty) in &decl.inputs {
+            self.text(name);
+            self.text(ty.mtlx_name());
+        }
+        self.number(decl.outputs.len() as u64);
+        for (name, ty, value) in &decl.outputs {
+            self.text(name);
+            self.text(ty.mtlx_name());
+            self.value(value);
+        }
     }
 
     /// Booleans and integers are hashed natively, so large integers stay distinct.
@@ -108,24 +124,16 @@ pub fn structure_hash(dag: &Dag) -> String {
             }
             NodeKind::Stub { stub, args, output } => {
                 h.byte(6);
-                let decl = &dag.stubs[*stub];
-                h.text(&decl.name);
-                h.number(decl.inputs.len() as u64);
-                for (name, ty) in &decl.inputs {
-                    h.text(name);
-                    h.text(ty.mtlx_name());
-                }
-                h.number(decl.outputs.len() as u64);
-                for (name, ty, value) in &decl.outputs {
-                    h.text(name);
-                    h.text(ty.mtlx_name());
-                    h.value(value);
-                }
+                h.declaration(&dag.stubs[*stub]);
                 h.number(*output as u64);
                 h.number(args.len() as u64);
                 for arg in args {
                     h.number(arg.0 as u64);
                 }
+            }
+            NodeKind::Param(index) => {
+                h.byte(7);
+                h.number(*index as u64);
             }
             NodeKind::Op { op, args } => {
                 h.byte(4);
@@ -168,6 +176,10 @@ pub fn structure_hash(dag: &Dag) -> String {
     if let Some(closure) = &dag.surface.closure {
         h.byte(6);
         h.text(&closure.dump());
+    }
+    if let Some(signature) = &dag.signature {
+        h.byte(8);
+        h.declaration(signature);
     }
     format!("{:016x}", h.0)
 }

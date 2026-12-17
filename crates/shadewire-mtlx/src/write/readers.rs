@@ -41,7 +41,7 @@ pub(crate) fn count_readers(dag: &Dag, index: &Index, plan: &mut Plan) {
                     reads.extend(args.iter().map(|a| (*a, true)));
                 }
             }
-            NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_) => {}
+            NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_) | NodeKind::Param(_) => {}
         }
     }
     for position in &plan.kept {

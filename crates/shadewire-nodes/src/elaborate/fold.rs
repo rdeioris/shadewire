@@ -50,12 +50,13 @@ fn fold_node(dag: &Dag, id: NodeId, memo: &mut HashMap<NodeId, Value>) -> Option
             eval_op(op, &values, node.ty, &mut NoContext)
         }
         NodeKind::Lookup { table, index } => dag.tables[*table].get(&fold_node(dag, *index, memo)?),
-        // A stub is the host's: never folded.
+        // A stub is the host's and a param its caller's: never folded.
         NodeKind::Op { .. }
         | NodeKind::Uniform { .. }
         | NodeKind::Context(_)
         | NodeKind::Sample { .. }
-        | NodeKind::Stub { .. } => {
+        | NodeKind::Stub { .. }
+        | NodeKind::Param(_) => {
             return None;
         }
     };

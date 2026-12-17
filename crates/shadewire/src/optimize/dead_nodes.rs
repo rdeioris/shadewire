@@ -18,6 +18,7 @@ pub fn run(dag: &Dag) -> Dag {
     new.textures = dag.textures.clone();
     new.tables = dag.tables.clone();
     new.stubs = dag.stubs.clone();
+    new.signature = dag.signature.clone();
     new.approximations = dag.approximations.clone();
     new.geomprop_defaults = dag.geomprop_defaults.clone();
     new.uniform_ui = dag.uniform_ui.clone();
@@ -57,7 +58,9 @@ fn remap_kind(kind: &NodeKind, map: &[Option<NodeId>]) -> NodeKind {
         NodeKind::Stub { stub, args, output } => {
             NodeKind::Stub { stub: *stub, args: args.iter().map(get).collect(), output: *output }
         }
-        other @ (NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_)) => other.clone(),
+        other @ (NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_) | NodeKind::Param(_)) => {
+            other.clone()
+        }
     }
 }
 

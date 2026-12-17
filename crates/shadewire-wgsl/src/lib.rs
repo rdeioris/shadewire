@@ -12,7 +12,7 @@ mod tests;
 #[cfg(any(test, feature = "validate"))]
 pub mod validate;
 
-pub use compile::{compile, emit};
+pub use compile::{compile, compile_with_functions, emit};
 pub use shadewire::shader::material::MaterialOptions;
 pub use shadewire::shader::{CompileOptions, Compiled};
 pub use syntax::{Wgsl, literal, print, wgsl_type};

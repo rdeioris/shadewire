@@ -15,7 +15,10 @@ pub fn node_kinds(dag: &Dag) -> Vec<ParamKind> {
             NodeKind::Const(v) => ParamKind::Constant(v.clone()),
             NodeKind::Uniform { .. } => ParamKind::Uniform,
             // A stub's value is the host's: it may vary whatever its arguments.
-            NodeKind::Context(_) | NodeKind::Sample { .. } | NodeKind::Stub { .. } => ParamKind::Varying,
+            // A function's input is its caller's, per call.
+            NodeKind::Context(_) | NodeKind::Sample { .. } | NodeKind::Stub { .. } | NodeKind::Param(_) => {
+                ParamKind::Varying
+            }
             NodeKind::Lookup { index, .. } if kinds[index.index()] == ParamKind::Varying => ParamKind::Varying,
             // A lookup at a uniform index: the optimizer folds one at a constant index.
             NodeKind::Lookup { .. } => ParamKind::Uniform,

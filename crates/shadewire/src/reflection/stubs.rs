@@ -1,14 +1,15 @@
 use serde::Serialize;
 
-use crate::{Dag, NodeKind, Type, Value};
+use crate::{Dag, NodeKind, StubDecl, Type, Value};
 
 /// A host stub the code calls (`StubDecl`): the host defines `function`, returning the struct `struct_name` whose
 /// members are the outputs in order. Names are as authored; the code's parameter and member names are those
-/// `contract.host_functions` lists.
+/// `contract.host_functions` lists. A function's own signature (`Reflection::function`) has the same shape, its
+/// `function` the one the code defines.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StubReflection {
     pub name: String,
-    /// `shadewire_stub_<name>`.
+    /// `shadewire_stub_<name>`, or for `Reflection::function` `shadewire_fn_<name>`.
     pub function: String,
     /// `<name>_out`.
     #[serde(rename = "struct")]
@@ -39,23 +40,27 @@ pub fn stubs(dag: &Dag, live: &[bool]) -> Vec<StubReflection> {
             called[stub] = true;
         }
     }
-    dag.stubs
-        .iter()
-        .zip(called)
-        .filter(|(_, c)| *c)
-        .map(|(s, _)| StubReflection {
-            name: s.name.clone(),
-            function: s.function_name(),
-            struct_name: s.struct_name(),
-            inputs: s.inputs.iter().map(|(name, ty)| StubPort { name: name.clone(), ty: *ty, default: None }).collect(),
-            outputs: s
-                .outputs
-                .iter()
-                .map(|(name, ty, value)| StubPort { name: name.clone(), ty: *ty, default: Some(value.clone()) })
-                .collect(),
-            origin: s.origin.clone(),
-        })
-        .collect()
+    dag.stubs.iter().zip(called).filter(|(_, c)| *c).map(|(s, _)| reflect_decl(s, s.function_name())).collect()
+}
+
+/// A function's signature (`Dag::signature`), as a stub's: the code defines `shadewire_fn_<name>`.
+pub fn function(dag: &Dag) -> Option<StubReflection> {
+    dag.signature.as_ref().map(|s| reflect_decl(s, s.implementation_name()))
+}
+
+fn reflect_decl(s: &StubDecl, function: String) -> StubReflection {
+    StubReflection {
+        name: s.name.clone(),
+        function,
+        struct_name: s.struct_name(),
+        inputs: s.inputs.iter().map(|(name, ty)| StubPort { name: name.clone(), ty: *ty, default: None }).collect(),
+        outputs: s
+            .outputs
+            .iter()
+            .map(|(name, ty, value)| StubPort { name: name.clone(), ty: *ty, default: Some(value.clone()) })
+            .collect(),
+        origin: s.origin.clone(),
+    }
 }
 
 /// For each texture, whether a live sample of it has coordinates (or explicit gradients) that depend on a stub

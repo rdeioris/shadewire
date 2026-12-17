@@ -13,9 +13,9 @@ use crate::reflection::HostReturn;
 use crate::reflection::contract::{self, EVAL_COVERAGE, EVAL_OPACITY, EVAL_SURFACE};
 use crate::shader::ast::*;
 use crate::shader::library;
-use crate::shader::names::{UniformNames, ident, struct_name};
-use crate::{Dag, NodeId, NodeKind, Reflection};
-use nodes::{UNIFORM_STRUCT, UNIFORMS, node_lets, pure, sampler_name, subset_lets, texture_name};
+use crate::shader::names::{UniformNames, ident, param_names, struct_name};
+use crate::{Dag, NodeId, NodeKind, Reflection, StubDecl};
+use nodes::{ResourceNames, node_lets, pure, subset_lets};
 use values::{cast, node};
 
 /// How the material's code samples and differentiates.
@@ -51,6 +51,7 @@ pub fn uniform_items(reflection: &Reflection) -> Vec<Item> {
     let Some(binding) = reflection.uniform_binding else {
         return Vec::new();
     };
+    let resources = ResourceNames::of_reflection(reflection);
     let names = UniformNames::new(reflection);
     let members = reflection
         .uniforms
@@ -61,13 +62,13 @@ pub fn uniform_items(reflection: &Reflection) -> Vec<Item> {
     let offsets = reflection.uniforms.iter().map(|u| u.offset).collect();
     vec![
         Item::Struct(Struct {
-            name: UNIFORM_STRUCT.into(),
+            name: resources.uniform_struct(),
             members,
             layout: Some((offsets, reflection.uniform_block_size)),
         }),
         Item::Resource(Resource {
-            name: UNIFORMS.into(),
-            kind: ResourceKind::Uniform(UNIFORM_STRUCT.into()),
+            name: resources.uniforms(),
+            kind: ResourceKind::Uniform(resources.uniform_struct()),
             group: reflection.group,
             binding,
         }),
@@ -77,10 +78,11 @@ pub fn uniform_items(reflection: &Reflection) -> Vec<Item> {
 /// One texture and one sampler per live texture, named by the Dag texture index.
 pub fn texture_items(reflection: &Reflection) -> Vec<Item> {
     let mut out = Vec::new();
+    let names = ResourceNames::of_reflection(reflection);
     for t in &reflection.textures {
         let resource = |name, kind, binding| Item::Resource(Resource { name, kind, group: reflection.group, binding });
-        out.push(resource(texture_name(t.index), ResourceKind::Texture2d, t.binding));
-        out.push(resource(sampler_name(t.index), ResourceKind::Sampler, t.sampler_binding));
+        out.push(resource(names.texture(t.index), ResourceKind::Texture2d, t.binding));
+        out.push(resource(names.sampler(t.index), ResourceKind::Sampler, t.sampler_binding));
     }
     out
 }
@@ -205,6 +207,84 @@ pub fn material(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -
     items.extend(closure::closure_items(dag));
     items.extend(closure::ambient_items(dag));
     Module { items }
+}
+
+/// A function's result struct, the same as a stub of its nodedef: `<name>_out`, a member per output.
+pub fn signature_struct(signature: &StubDecl) -> Struct {
+    Struct {
+        name: signature.struct_name(),
+        members: signature.outputs.iter().map(|(name, ty, _)| (ident(name), Ty::of(*ty))).collect(),
+        layout: None,
+    }
+}
+
+/// `shadewire_fn_<name>(inputs) -> <name>_out` of a function's DAG (`Dag::signature`): the live nodes' lets, then
+/// the result struct in output order.
+///
+/// # Panics
+/// When `dag` is not a function.
+pub fn function(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Function {
+    let signature = dag.signature.as_ref().expect("a function's DAG has a signature");
+    let result = Ty::Struct(signature.struct_name());
+    let mut body = node_lets(dag, reflection, options);
+    let fields = dag
+        .surface
+        .fields
+        .iter()
+        .zip(&signature.outputs)
+        .map(|(f, (_, ty, _))| cast(node(f.node, Ty::of(dag.node(f.node).ty)), &Ty::of(*ty)))
+        .collect();
+    body.push(Stmt::Return(Some(Expr::construct(result.clone(), fields))));
+    let names = param_names(signature.inputs.iter().map(|i| i.0.as_str()));
+    let params = names.into_iter().zip(&signature.inputs).map(|(name, (_, ty))| (name, Ty::of(*ty))).collect();
+    Function { name: signature.implementation_name(), params, ret: result, body }
+}
+
+/// A function's items in declaration order: its result struct, its resources (named by `ResourceNames`), tables,
+/// the structs of the stubs it calls, its host function declarations, the library items it needs and the function.
+pub fn function_items(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Vec<Item> {
+    let signature = dag.signature.as_ref().expect("a function's DAG has a signature");
+    let mut items = vec![Item::Struct(signature_struct(signature))];
+    items.extend(uniform_items(reflection));
+    items.extend(texture_items(reflection));
+    items.extend(nodes::table_items(dag));
+    items.extend(stub_structs(reflection, |_| true));
+    items.extend(host_functions(reflection).into_iter().map(Item::Extern));
+    items.extend(library::items_for(dag));
+    items.push(Item::Function(function(dag, reflection, options)));
+    items
+}
+
+/// Appends `items` to `module`, skipping each that `module` already has (a struct, host function declaration or
+/// library item two functions, or a function and the material, share). Two different items of one name are an
+/// error: two declarations of one nodedef that disagree, or two functions of one name.
+pub fn append_items(module: &mut Module, items: Vec<Item>) -> Result<(), String> {
+    fn item_name(item: &Item) -> Option<&str> {
+        match item {
+            Item::Comment(_) => None,
+            Item::Struct(s) => Some(&s.name),
+            Item::Const { name, .. } | Item::Table { name, .. } => Some(name),
+            Item::Resource(r) => Some(&r.name),
+            Item::Extern(f) | Item::Function(f) => Some(&f.name),
+        }
+    }
+    for item in items {
+        if module.items.contains(&item) {
+            continue;
+        }
+        if let Some(name) = item_name(&item)
+            && module.items.iter().any(|i| item_name(i) == Some(name))
+        {
+            return Err(format!("{name} is declared twice, differently"));
+        }
+        module.items.push(item);
+    }
+    Ok(())
+}
+
+/// The module of a function alone (`function_items`).
+pub fn function_module(dag: &Dag, reflection: &Reflection, options: &MaterialOptions) -> Module {
+    Module { items: function_items(dag, reflection, options) }
 }
 
 /// `fn {name}() -> vec4<f32>` computing one node's derivative along x (`derivative`) from constants, widened to

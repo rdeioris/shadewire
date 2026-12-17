@@ -272,3 +272,44 @@ fn a_stub_is_declared_once_and_called_once_per_argument_list() {
     assert_eq!(opacity_code.matches("struct unreal_vt_env_out {").count(), 1, "{opacity_code}");
     crate::validate::check_opacity(opacity_code, r).unwrap_or_else(|e| panic!("{e}"));
 }
+
+#[test]
+fn a_function_compiles_alone_and_beside_a_material_whose_stub_calls_it() {
+    use shadewire::shader::fixtures::{host_stub_text, host_stub_text_with_functions};
+    let source = SourceInfo { source: "t".into(), mtlx_version: "1.39".into() };
+    let alone = crate::compile(&fixtures::function(), &source, &Default::default()).unwrap();
+    let code = &alone.code;
+    assert!(
+        code.contains("fn shadewire_fn_unreal_vt_env(position: vec3<f32>, out_: f32) -> unreal_vt_env_out {"),
+        "{code}"
+    );
+    assert!(code.contains("var<uniform> shadewire_fn_unreal_vt_env_u: shadewire_fn_unreal_vt_env_Uniforms;"), "{code}");
+    assert!(!code.contains("shadewire_eval_"), "{code}");
+    assert!(alone.opacity_code.is_none());
+    let hosts = host_stub_text(&crate::Wgsl, &alone.reflection);
+    naga(&format!(
+        "{hosts}\n{code}\n@fragment\nfn main() -> @location(0) vec4<f32> {{\n    \
+         let r = shadewire_fn_unreal_vt_env(vec3<f32>(1.0, 2.0, 3.0), 0.5);\n    return vec4<f32>(r.basecolor, r.out_);\n}}\n"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let both =
+        crate::compile_with_functions(&fixtures::stub_calls(), &[fixtures::function()], &source, &Default::default())
+            .unwrap();
+    let code = &both.code;
+    assert_eq!(code.matches("struct unreal_vt_env_out {").count(), 1, "{code}");
+    let hosts = host_stub_text_with_functions(&crate::Wgsl, &both.reflection, &both.functions);
+    assert!(hosts.contains("return shadewire_fn_unreal_vt_env(position, out_);"), "{hosts}");
+    naga(&format!(
+        "{hosts}\n{code}\n@fragment\nfn main() -> @location(0) vec4<f32> {{\n    \
+         _ = shadewire_eval_surface();\n    return vec4<f32>(shadewire_eval_opacity());\n}}\n"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let opacity = both.opacity_code.as_deref().unwrap();
+    assert!(opacity.contains("fn shadewire_fn_unreal_vt_env("), "{opacity}");
+    naga(&format!(
+        "{hosts}\n{opacity}\n@fragment\nfn main() -> @location(0) vec4<f32> {{\n    \
+         return vec4<f32>(shadewire_eval_opacity(), shadewire_eval_coverage(), 0.0, 1.0);\n}}\n"
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+}

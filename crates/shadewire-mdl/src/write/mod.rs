@@ -96,7 +96,7 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &MdlOptions) -> Result<C
         code.push_str(&format!("    {line}\n"));
     }
     code.push_str(&format!("}} in {material};\n"));
-    Ok(Compiled { code, opacity_code: None, reflection, dag })
+    Ok(Compiled { code, opacity_code: None, reflection, dag, functions: Vec::new() })
 }
 
 /// The surface field `name` of the local, as MDL source.

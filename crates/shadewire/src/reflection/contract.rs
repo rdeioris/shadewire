@@ -4,10 +4,10 @@
 use serde::Serialize;
 
 use super::depends::{FieldDepends, depends};
-use super::{ContextReflection, Reflection, StubPort, StubReflection};
+use super::{ContextReflection, Reflection, StubReflection};
 use crate::classify::node_kinds;
 use crate::opacity::{coverage_dag, has_transmission, opacity_dag};
-use crate::shader::names::{ident, struct_name};
+use crate::shader::names::{ident, param_names, struct_name};
 use crate::{Dag, HOST_PREFIX, ParamKind, Type};
 
 /// The contract's version. It goes up whenever a host function's signature, the model struct's layout rules, an
@@ -24,13 +24,19 @@ pub struct Contract {
     pub version: u32,
     /// The shading model, as `Reflection::model`.
     pub model: String,
-    /// The struct `shadewire_eval_surface()` returns.
+    /// The struct `shadewire_eval_surface()` returns, or a function's result struct.
     #[serde(rename = "struct")]
     pub struct_name: String,
     /// The struct's members, in declaration order.
     pub fields: Vec<ContractParam>,
-    /// The functions the generated code defines, each taking nothing.
-    pub entry_points: EntryPoints,
+    /// The functions the generated code defines, each taking nothing. `None` for a function, which defines
+    /// `function` instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry_points: Option<EntryPoints>,
+    /// For a function (a nodedef's implementation): `shadewire_fn_<name>(inputs) -> <name>_out`, what the code
+    /// defines, with the parameters and result of `shadewire_stub_<name>`. Its `opacity` and `coverage` are opaque.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function: Option<HostFunction>,
     /// Every `shadewire_host_*` and `shadewire_stub_*` function the code calls and the host defines, sorted by name.
     pub host_functions: Vec<HostFunction>,
     /// What `shadewire_eval_opacity()` returns: 1 opaque, 0 cut away, between them partly transparent.
@@ -76,7 +82,8 @@ impl Default for Contract {
             model: String::new(),
             struct_name: String::new(),
             fields: Vec::new(),
-            entry_points: EntryPoints { surface: EVAL_SURFACE, opacity: EVAL_OPACITY, coverage: EVAL_COVERAGE },
+            entry_points: Some(EntryPoints { surface: EVAL_SURFACE, opacity: EVAL_OPACITY, coverage: EVAL_COVERAGE }),
+            function: None,
             host_functions: Vec::new(),
             opacity: none.clone(),
             coverage: none,
@@ -132,12 +139,13 @@ pub fn host_functions(reflection: &Reflection) -> Vec<HostFunction> {
     out
 }
 
-/// `shadewire_stub_<name>(inputs) -> <name>_out`, its parameters and members named as the code names them.
+/// `shadewire_stub_<name>(inputs) -> <name>_out` (or a function's `shadewire_fn_<name>`), its parameters and
+/// members named as the code names them.
 pub fn stub_function(stub: &StubReflection) -> HostFunction {
-    let param = |p: &StubPort| ContractParam { name: ident(&p.name), ty: p.ty };
+    let names = param_names(stub.inputs.iter().map(|p| p.name.as_str()));
     HostFunction {
         name: stub.function.clone(),
-        params: stub.inputs.iter().map(param).collect(),
+        params: stub.inputs.iter().zip(names).map(|(p, name)| ContractParam { name, ty: p.ty }).collect(),
         returns: HostReturn::Struct {
             name: stub.struct_name.clone(),
             fields: stub.outputs.iter().map(|o| ContractParam { name: ident(&o.name), ty: o.ty }).collect(),
@@ -221,12 +229,19 @@ pub fn contract(dag: &Dag, reflection: &Reflection) -> Contract {
     let mut module: Vec<String> = opacity.host_functions.iter().chain(&coverage.host_functions).cloned().collect();
     module.sort();
     module.dedup();
+    let function = reflection.function.as_ref().map(stub_function);
     Contract {
         version: CONTRACT_VERSION,
         model: dag.surface.model.clone(),
-        struct_name: struct_name(&dag.surface.model),
+        struct_name: match &reflection.function {
+            Some(f) => f.struct_name.clone(),
+            None => struct_name(&dag.surface.model),
+        },
         fields: dag.surface.fields.iter().map(|f| ContractParam { name: ident(&f.name), ty: f.ty }).collect(),
-        entry_points: EntryPoints { surface: EVAL_SURFACE, opacity: EVAL_OPACITY, coverage: EVAL_COVERAGE },
+        entry_points: function
+            .is_none()
+            .then_some(EntryPoints { surface: EVAL_SURFACE, opacity: EVAL_OPACITY, coverage: EVAL_COVERAGE }),
+        function,
         opacity,
         coverage,
         transmission: has_transmission(dag),

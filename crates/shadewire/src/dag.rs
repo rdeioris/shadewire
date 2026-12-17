@@ -11,6 +11,10 @@ pub struct Dag {
     /// The host functions `NodeKind::Stub` nodes call, one per distinct declaration. Like textures, a declaration
     /// stays when the optimizer drops its last call; reflection and the back ends list only those called.
     pub stubs: Vec<StubDecl>,
+    /// For a nodedef's implementation compiled as a function (`Dag::function`): its signature, the same as a stub
+    /// of the nodedef. Its inputs are `NodeKind::Param` nodes, its outputs the surface fields in order. `None` for a
+    /// material.
+    pub signature: Option<StubDecl>,
     pub surface: Surface,
     pub approximations: Vec<String>,
     /// `geompropvalue` defaults by property name; reflection reports them to the host.
@@ -28,6 +32,7 @@ impl Dag {
             textures: Vec::new(),
             tables: Vec::new(),
             stubs: Vec::new(),
+            signature: None,
             surface: Surface { model: model.to_string(), fields: Vec::new(), closure: None },
             approximations: Vec::new(),
             geomprop_defaults: BTreeMap::new(),
@@ -54,6 +59,10 @@ impl Dag {
             let ty = decl.outputs.get(*output).map(|o| o.1);
             assert_eq!(ty, Some(node.ty), "{id:?}: stub {} has no output {output} of type {:?}", decl.name, node.ty);
         }
+        if let NodeKind::Param(index) = node.kind {
+            let ty = self.signature.as_ref().and_then(|s| s.inputs.get(index)).map(|i| i.1);
+            assert_eq!(ty, Some(node.ty), "{id:?}: no function input {index} of type {:?}", node.ty);
+        }
         self.nodes.push(node);
         id
     }
@@ -73,6 +82,13 @@ impl Dag {
         }
         self.textures.push(texture);
         self.textures.len() - 1
+    }
+
+    /// An empty function of `signature`: model `FUNCTION_MODEL`, no fields yet.
+    pub fn function(signature: StubDecl) -> Dag {
+        let mut dag = Dag::new(crate::FUNCTION_MODEL);
+        dag.signature = Some(signature);
+        dag
     }
 
     /// Returns the index of an equal stub declaration, adding it if none exists.
@@ -101,7 +117,7 @@ pub fn node_args(kind: &NodeKind) -> Vec<NodeId> {
         NodeKind::Sample { uv, grad: None, .. } => vec![*uv],
         NodeKind::Sample { uv, grad: Some([dx, dy]), .. } => vec![*uv, *dx, *dy],
         NodeKind::Lookup { index, .. } => vec![*index],
-        NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_) => Vec::new(),
+        NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_) | NodeKind::Param(_) => Vec::new(),
     }
 }
 

@@ -48,6 +48,9 @@ pub enum NodeKind {
         args: Vec<NodeId>,
         output: usize,
     },
+    /// Input `index` of a function (`Dag::signature`): the argument its caller passes. The node's type is the
+    /// input's.
+    Param(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]

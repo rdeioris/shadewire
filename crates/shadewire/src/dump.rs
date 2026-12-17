@@ -1,10 +1,13 @@
-use crate::{Dag, Node, NodeKind, Value};
+use crate::{Dag, Node, NodeKind, StubDecl, Value};
 
 impl Dag {
-    /// One line per table and stub declaration, one per node, then one line per surface field, closure node and
-    /// approximation.
+    /// A function's signature, one line per table and stub declaration, one per node, then one line per surface
+    /// field, closure node and approximation.
     pub fn dump(&self) -> String {
         let mut out = format!("model {}\n", self.surface.model);
+        if let Some(signature) = &self.signature {
+            out.push_str(&format!("function {}\n", declaration(signature)));
+        }
         for (index, table) in self.tables.iter().enumerate() {
             let values: Vec<String> = table.values.iter().map(value_text).collect();
             out.push_str(&format!(
@@ -15,16 +18,7 @@ impl Dag {
             ));
         }
         for (index, stub) in self.stubs.iter().enumerate() {
-            let inputs: Vec<String> = stub.inputs.iter().map(|(n, t)| format!("{n}: {}", t.mtlx_name())).collect();
-            let outputs: Vec<String> =
-                stub.outputs.iter().map(|(n, t, v)| format!("{n}: {} = {}", t.mtlx_name(), value_text(v))).collect();
-            out.push_str(&format!(
-                "stub S{index} {}({}) -> ({})    # {}\n",
-                stub.name,
-                inputs.join(", "),
-                outputs.join("; "),
-                stub.origin
-            ));
+            out.push_str(&format!("stub S{index} {}\n", declaration(stub)));
         }
         for (index, node) in self.nodes.iter().enumerate() {
             out.push_str(&format!("%{index} {} = {}", node.ty.mtlx_name(), body(node)));
@@ -46,6 +40,14 @@ impl Dag {
     }
 }
 
+/// `name(in: type, ...) -> (out: type = default; ...)    # origin`.
+fn declaration(stub: &StubDecl) -> String {
+    let inputs: Vec<String> = stub.inputs.iter().map(|(n, t)| format!("{n}: {}", t.mtlx_name())).collect();
+    let outputs: Vec<String> =
+        stub.outputs.iter().map(|(n, t, v)| format!("{n}: {} = {}", t.mtlx_name(), value_text(v))).collect();
+    format!("{}({}) -> ({})    # {}", stub.name, inputs.join(", "), outputs.join("; "), stub.origin)
+}
+
 fn body(node: &Node) -> String {
     match &node.kind {
         NodeKind::Const(value) => format!("const {}", value_text(value)),
@@ -64,6 +66,7 @@ fn body(node: &Node) -> String {
             let args: Vec<String> = args.iter().map(|a| format!("%{}", a.index())).collect();
             format!("stub S{stub}({}).{output}", args.join(", "))
         }
+        NodeKind::Param(index) => format!("param {index}"),
     }
 }
 

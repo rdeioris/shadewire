@@ -24,6 +24,9 @@ pub struct FieldDepends {
     /// Host stubs called, by `StubDecl::name`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stubs: Vec<String>,
+    /// For a function: the inputs read, by name (`Dag::signature`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
 }
 
 impl FieldDepends {
@@ -67,6 +70,10 @@ pub fn depends(dag: &Dag, root: NodeId) -> FieldDepends {
                 push(&mut out.transforms, transform_name(*kind, *from, *to))
             }
             NodeKind::Stub { stub, .. } => push(&mut out.stubs, dag.stubs[*stub].name.clone()),
+            NodeKind::Param(index) => {
+                let name = dag.signature.as_ref().map_or_else(|| index.to_string(), |s| s.inputs[*index].0.clone());
+                push(&mut out.inputs, name);
+            }
             NodeKind::Op { .. } | NodeKind::Lookup { .. } => {}
         }
         stack.extend(dag.args(id));
@@ -79,6 +86,7 @@ pub fn depends(dag: &Dag, root: NodeId) -> FieldDepends {
     out.geomprops.sort();
     out.transforms.sort();
     out.stubs.sort();
+    out.inputs.sort();
     out
 }
 

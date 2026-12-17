@@ -28,6 +28,28 @@ pub fn ident(name: &str) -> String {
     out
 }
 
+/// The parameter names of a stub or function, in input order: `ident` of each input, prefixed `p_` where it
+/// would read as a node's local (`n3`, `n3_dx`, `n3_call`) or a module name (`shadewire_...`), and suffixed `_2`,
+/// `_3`... where two coincide.
+pub fn param_names<'a>(inputs: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for input in inputs {
+        let mut base = ident(input);
+        let local = base.strip_prefix('n').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        if local || base.starts_with("shadewire") {
+            base = format!("p_{base}");
+        }
+        let mut candidate = base.clone();
+        let mut n = 2;
+        while out.contains(&candidate) {
+            candidate = format!("{base}_{n}");
+            n += 1;
+        }
+        out.push(candidate);
+    }
+    out
+}
+
 /// One unique member name per reflection uniform, index-aligned with `reflection.uniforms`.
 /// Names that `ident` maps alike get `_2`, `_3`... Reflection keeps the authored names;
 /// hosts fill the buffer by offset.
@@ -83,6 +105,12 @@ mod tests {
         assert_eq!(ident("__a"), "_a");
         assert_eq!(ident("a__b"), "a_b");
         assert_eq!(ident("gl_Position"), "xgl_Position");
+    }
+
+    #[test]
+    fn parameters_never_read_as_locals_or_module_names() {
+        let names = param_names(["position", "n3", "shadewire_u", "a-b", "a_b", "filter"]);
+        assert_eq!(names, ["position", "p_n3", "p_shadewire_u", "a_b", "a_b_2", "filter_"]);
     }
 
     #[test]

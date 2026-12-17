@@ -10,10 +10,10 @@ use super::values::*;
 use crate::reflection::TextureReflection;
 use crate::reflection::live::live_nodes;
 use crate::shader::ast::*;
-use crate::shader::names::{UniformNames, ident};
+use crate::shader::names::{UniformNames, ident, param_names};
 use crate::{AddressMode, ContextRead, Dag, NodeId, NodeKind, Op, Reflection, Value};
 
-/// The uniform block's variable and struct.
+/// The material's uniform block variable and struct.
 pub const UNIFORMS: &str = "shadewire_u";
 pub const UNIFORM_STRUCT: &str = "MaterialUniforms";
 
@@ -29,6 +29,47 @@ pub fn table_name(index: usize) -> String {
     format!("shadewire_l{index}")
 }
 
+/// The names of a module's uniform block, textures, samplers and tables: a material's (`shadewire_u` of struct
+/// `MaterialUniforms`, `shadewire_t0`, `shadewire_s0`, `shadewire_l0`) or a function's own
+/// (`shadewire_fn_<name>_u` of struct `shadewire_fn_<name>_Uniforms`, `shadewire_fn_<name>_t0`, ...), so functions
+/// compile into a material's module beside its resources.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResourceNames {
+    prefix: Option<String>,
+}
+
+impl ResourceNames {
+    /// The names `dag`'s code uses: its function's when it is one (`Dag::signature`), else the material's.
+    pub fn of(dag: &Dag) -> ResourceNames {
+        ResourceNames { prefix: dag.signature.as_ref().map(|s| format!("{}_", s.implementation_name())) }
+    }
+
+    /// The names the code of the function `reflection` describes uses, or the material's.
+    pub fn of_reflection(reflection: &Reflection) -> ResourceNames {
+        ResourceNames { prefix: reflection.function.as_ref().map(|f| format!("{}_", f.function)) }
+    }
+
+    pub fn uniforms(&self) -> String {
+        self.prefix.as_ref().map_or_else(|| UNIFORMS.to_string(), |p| format!("{p}u"))
+    }
+
+    pub fn uniform_struct(&self) -> String {
+        self.prefix.as_ref().map_or_else(|| UNIFORM_STRUCT.to_string(), |p| format!("{p}Uniforms"))
+    }
+
+    pub fn texture(&self, index: usize) -> String {
+        self.prefix.as_ref().map_or_else(|| texture_name(index), |p| format!("{p}t{index}"))
+    }
+
+    pub fn sampler(&self, index: usize) -> String {
+        self.prefix.as_ref().map_or_else(|| sampler_name(index), |p| format!("{p}s{index}"))
+    }
+
+    pub fn table(&self, index: usize) -> String {
+        self.prefix.as_ref().map_or_else(|| table_name(index), |p| format!("{p}l{index}"))
+    }
+}
+
 /// The local holding the result of the stub call node `index` makes (the first live node of its `(stub, args)`).
 pub fn stub_call_name(index: usize) -> String {
     format!("n{index}_call")
@@ -42,7 +83,7 @@ pub fn lookup(dag: &Dag, table: usize, index: Expr) -> Expr {
     let index = if index.ty == Ty::I32 { index } else { Expr::new(ExprKind::Convert(Box::new(index)), Ty::I32) };
     let last = Expr::i32(t.values.len().saturating_sub(1) as i32);
     let clamped = Expr::builtin(Builtin::Clamp, vec![index, Expr::i32(0), last], Ty::I32);
-    Expr::name(table_name(table), Ty::Array(Box::new(elem), t.values.len() as u32)).index(clamped)
+    Expr::name(ResourceNames::of(dag).table(table), Ty::Array(Box::new(elem), t.values.len() as u32)).index(clamped)
 }
 
 /// One module table per table a live lookup reads, in table order.
@@ -61,7 +102,7 @@ pub fn table_items(dag: &Dag) -> Vec<Item> {
         .enumerate()
         .filter(|(i, _)| used[*i])
         .map(|(i, t)| Item::Table {
-            name: table_name(i),
+            name: ResourceNames::of(dag).table(i),
             elem: Ty::of(t.ty),
             values: t.values.iter().map(|v| cast(literal(v), &Ty::of(t.ty))).collect(),
         })
@@ -97,6 +138,8 @@ fn lets(
 ) -> Vec<Stmt> {
     let live = live_nodes(dag);
     let carried = if options.host_derivatives { cone(dag, &live) } else { vec![false; dag.nodes.len()] };
+    let names = ResourceNames::of(dag);
+    let params = dag.signature.as_ref().map(|s| param_names(s.inputs.iter().map(|i| i.0.as_str())));
     let mut nodes = vec![Vec::new(); dag.nodes.len()];
     // The first live node of each `(stub, args)`, which makes the call every output read of it shares.
     let mut calls: HashMap<(usize, &[NodeId]), usize> = HashMap::new();
@@ -109,7 +152,7 @@ fn lets(
         let value = match &n.kind {
             NodeKind::Uniform { name, .. } => {
                 let member = member_of(name);
-                let block = Expr::name(UNIFORMS, Ty::Struct(UNIFORM_STRUCT.into()));
+                let block = Expr::name(names.uniforms(), Ty::Struct(names.uniform_struct()));
                 // Booleans are stored as u32.
                 if ty == Ty::BOOL {
                     bin(BinaryOp::Ne, block.member(member, Ty::U32), Expr::u32(0))
@@ -132,7 +175,7 @@ fn lets(
                 if grad.is_none() && options.host_derivatives {
                     grad = Some((dnode(dag, &carried, uv_id, Axis::X), dnode(dag, &carried, uv_id, Axis::Y)));
                 }
-                cast(sample(t, uv, &work, fallback, grad, options), &ty)
+                cast(sample(&names, t, uv, &work, fallback, grad, options), &ty)
             }
             NodeKind::Op { op: o @ (Op::Dpdx | Op::Dpdy), args } if options.host_derivatives => {
                 let axis = if *o == Op::Dpdx { Axis::X } else { Axis::Y };
@@ -158,6 +201,11 @@ fn lets(
                 }
                 let (name, out_ty, _) = &decl.outputs[*output];
                 cast(Expr::name(stub_call_name(first), result).member(ident(name), Ty::of(*out_ty)), &ty)
+            }
+            NodeKind::Param(index) => {
+                let names = params.as_ref().expect("a param belongs to a function");
+                let input = &dag.signature.as_ref().expect("a param belongs to a function").inputs[*index];
+                cast(Expr::name(&names[*index], Ty::of(input.1)), &ty)
             }
             NodeKind::Const(_) | NodeKind::Op { .. } => pure(dag, id),
         };
@@ -216,7 +264,9 @@ pub fn pure(dag: &Dag, id: NodeId) -> Expr {
 /// an explicit bounds test returning `default`. A `select` evaluates both sides, so the sample stays in uniform
 /// control flow. `grad` (MaterialX uv space, like `uv`) samples with explicit gradients, the flip negating their
 /// v; without implicit derivatives a plain sample reads level 0.
+#[allow(clippy::too_many_arguments)]
 fn sample(
+    names: &ResourceNames,
     t: &TextureReflection,
     uv: Expr,
     ty: &Ty,
@@ -233,8 +283,8 @@ fn sample(
     };
     let v = if options.flip_v { sub(Expr::f32(1.0), uv.clone().swizzle("y")) } else { uv.clone().swizzle("y") };
     let st = Expr::construct(Ty::vec(2), vec![uv.clone().swizzle("x"), v]);
-    let texture = Expr::name(texture_name(t.index), Ty::Texture2d);
-    let sampler = Expr::name(sampler_name(t.index), Ty::Sampler);
+    let texture = Expr::name(names.texture(t.index), Ty::Texture2d);
+    let sampler = Expr::name(names.sampler(t.index), Ty::Sampler);
     let fetch = match grad {
         None if options.implicit_derivatives => builtin(Builtin::TextureSample, vec![texture, sampler, st]),
         None => builtin(Builtin::TextureSampleLevel, vec![texture, sampler, st, Expr::f32(0.0)]),

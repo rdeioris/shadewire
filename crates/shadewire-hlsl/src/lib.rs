@@ -170,6 +170,18 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &CompileOptions) -> Resu
     compile_with(dag, source, options, |module, _| print_with(module, options.explicit_bindings))
 }
 
+/// [`compile`] of a material with nodedefs' implementations compiled into its code as functions
+/// (`shadewire::shader::compile_with_functions`).
+pub fn compile_with_functions(
+    dag: &Dag,
+    functions: &[Dag],
+    source: &SourceInfo,
+    options: &CompileOptions,
+) -> Result<Compiled, Error> {
+    let print = |module: &Module, _: &_| print_with(module, options.explicit_bindings);
+    shadewire::shader::compile_with_functions(dag, functions, source, options, print)
+}
+
 /// The HLSL type of an IR value type, for host code: `bool`, `int`, `float` or a `floatN`.
 pub fn hlsl_type(ty: Type) -> String {
     Hlsl::default().ty(&Ty::of(ty))

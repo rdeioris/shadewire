@@ -3,6 +3,12 @@ use crate::{Dag, Node, NodeKind, Type, Value};
 /// Prefix of the function a host implements for a stub: `shadewire_stub_<name>`.
 pub const STUB_PREFIX: &str = "shadewire_stub_";
 
+/// Prefix of the function a nodedef's implementation compiles to: `shadewire_fn_<name>`.
+pub const FN_PREFIX: &str = "shadewire_fn_";
+
+/// The model of a function's `Dag` (`Dag::function`): its surface fields are the function's outputs.
+pub const FUNCTION_MODEL: &str = "function";
+
 /// A node the host implements (`NodeKind::Stub`): a MaterialX nodedef without implementation, compiled as a call
 /// to `shadewire_stub_<name>` returning the struct `<name>_out`. One per distinct nodedef called; the same shape is
 /// the signature of a nodedef's implementation compiled as a function.
@@ -28,6 +34,12 @@ impl StubDecl {
     /// The struct the function returns: `<name>_out`.
     pub fn struct_name(&self) -> String {
         format!("{}_out", self.name)
+    }
+
+    /// The function the nodedef's implementation compiles to: `shadewire_fn_<name>`, taking the same arguments and
+    /// returning the same struct as `function_name`, so a host can define the stub as a call of it.
+    pub fn implementation_name(&self) -> String {
+        format!("{FN_PREFIX}{}", self.name)
     }
 }
 

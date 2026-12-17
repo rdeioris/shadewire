@@ -102,3 +102,40 @@ fn a_stub_is_declared_once_and_called_once_per_argument_list() {
     let opacity = text.split("shadewire_eval_opacity() {").nth(1).unwrap().split("\n}\n").next().unwrap();
     assert_eq!(opacity.matches("= shadewire_stub_unreal_vt_env(").count(), 1, "{text}");
 }
+
+#[test]
+fn a_function_compiles_alone_and_beside_a_material_whose_stub_calls_it() {
+    use fixtures::{host_stub_text, host_stub_text_with_functions};
+    let source = shadewire::SourceInfo { source: "t".into(), mtlx_version: "1.39".into() };
+    let version = Version::Desktop(450);
+    let alone = compile(&fixtures::function(), &source, &CompileOptions::default(), version).unwrap();
+    let code = &alone.code;
+    assert!(code.contains("unreal_vt_env_out shadewire_fn_unreal_vt_env(vec3 position, float out_) {"), "{code}");
+    let hosts = host_stub_text(&Glsl { version }, &alone.reflection);
+    let whole = format!(
+        "{code}{hosts}\nlayout(location = 0) out vec4 shadewire_test_color;\nvoid main() {{\n    \
+         unreal_vt_env_out r = shadewire_fn_unreal_vt_env(vec3(1.0, 2.0, 3.0), 0.5);\n    \
+         shadewire_test_color = vec4(r.basecolor, r.out_);\n}}\n"
+    );
+    let ran = fixtures::run_tool("glslangValidator", "function_alone.frag", &whole, &["-S", "frag"], &[]);
+    if !ran.unwrap_or_else(|e| panic!("{e}")) {
+        eprintln!("glslangValidator not found: functions not compiled");
+    }
+
+    let functions = [fixtures::function()];
+    let both =
+        compile_with_functions(&fixtures::stub_calls(), &functions, &source, &CompileOptions::default(), version)
+            .unwrap();
+    let code = &both.code;
+    assert_eq!(code.matches("struct unreal_vt_env_out {").count(), 1, "{code}");
+    let hosts = host_stub_text_with_functions(&Glsl { version }, &both.reflection, &both.functions);
+    let whole = format!(
+        "{code}{hosts}\nlayout(location = 0) out vec4 shadewire_test_color;\nvoid main() {{\n    \
+         OpenPbrSurface s = shadewire_eval_surface();\n    \
+         shadewire_test_color = vec4(s.base_color, shadewire_eval_opacity());\n}}\n"
+    );
+    let ran = fixtures::run_tool("glslangValidator", "function_beside.frag", &whole, &["-S", "frag"], &[]);
+    if !ran.unwrap_or_else(|e| panic!("{e}")) {
+        eprintln!("glslangValidator not found: functions not compiled");
+    }
+}

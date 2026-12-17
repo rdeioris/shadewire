@@ -20,12 +20,16 @@
 //! "outputs", "origin"}`, an output with its default `value`) with `args`, one per input; `name` is the stub's and
 //! `value` the output's default, for a reader that cannot call the host. Stubs and `stubs` were added within version
 //! 1, like lookups.
+//!
+//! A function (a nodedef's implementation, `Dag::signature`) has `signature`, shaped like a stub, and `fields` its
+//! outputs; a `param` node reads input `index` (named by `name`). Functions were added within version 1, like
+//! stubs.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::{ClosureGraph, ContextRead, Dag, NodeKind, Op, TextureDesc, Type, Value};
+use crate::{ClosureGraph, ContextRead, Dag, NodeKind, Op, StubDecl, TextureDesc, Type, Value};
 
 /// The version of the document's layout; it changes when a field changes meaning.
 pub const FORMAT_VERSION: u32 = 1;
@@ -154,6 +158,9 @@ pub struct ExportDocument {
     pub tables: Vec<ExportTable>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stubs: Vec<ExportStub>,
+    /// A function's signature (`Dag::signature`): `param` nodes read its inputs, `fields` are its outputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<ExportStub>,
     pub fields: Vec<ExportField>,
     pub compounds: Vec<ExportCompound>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -251,6 +258,19 @@ fn op_node(op: &Op, args: &[crate::NodeId], ty: Type) -> ExportNode {
     node
 }
 
+fn export_stub(s: &StubDecl) -> ExportStub {
+    ExportStub {
+        name: s.name.clone(),
+        inputs: s.inputs.iter().map(|(name, ty)| ExportPort { name: name.clone(), ty: *ty, value: None }).collect(),
+        outputs: s
+            .outputs
+            .iter()
+            .map(|(name, ty, value)| ExportPort { name: name.clone(), ty: *ty, value: Some(value.into()) })
+            .collect(),
+        origin: s.origin.clone(),
+    }
+}
+
 /// The document for `dag`.
 pub fn export(dag: &Dag) -> ExportDocument {
     let nodes = dag
@@ -286,6 +306,11 @@ pub fn export(dag: &Dag) -> ExportDocument {
                         ..empty("stub", n.ty)
                     }
                 }
+                NodeKind::Param(index) => ExportNode {
+                    index: Some(*index as u32),
+                    name: dag.signature.as_ref().map(|s| s.inputs[*index].0.clone()),
+                    ..empty("param", n.ty)
+                },
             };
             out.origin = (!n.origin.is_empty()).then(|| n.origin.clone());
             out
@@ -302,24 +327,8 @@ pub fn export(dag: &Dag) -> ExportDocument {
             .iter()
             .map(|t| ExportTable { ty: t.ty, values: t.values.iter().map(ExportValue::from).collect() })
             .collect(),
-        stubs: dag
-            .stubs
-            .iter()
-            .map(|s| ExportStub {
-                name: s.name.clone(),
-                inputs: s
-                    .inputs
-                    .iter()
-                    .map(|(name, ty)| ExportPort { name: name.clone(), ty: *ty, value: None })
-                    .collect(),
-                outputs: s
-                    .outputs
-                    .iter()
-                    .map(|(name, ty, value)| ExportPort { name: name.clone(), ty: *ty, value: Some(value.into()) })
-                    .collect(),
-                origin: s.origin.clone(),
-            })
-            .collect(),
+        stubs: dag.stubs.iter().map(export_stub).collect(),
+        signature: dag.signature.as_ref().map(export_stub),
         fields: dag
             .surface
             .fields

@@ -263,6 +263,7 @@ mod tests {
             textures: Vec::new(),
             context,
             stubs: Vec::new(),
+            function: None,
             displacement: None,
             approximations: Vec::new(),
             closure: None,

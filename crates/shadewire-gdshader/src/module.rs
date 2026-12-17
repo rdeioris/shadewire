@@ -21,6 +21,10 @@ fn header(mapping: &Mapping) -> String {
 /// the shared material code, the context `fragment()` fills, and either the model mapped onto Godot's outputs or,
 /// for a closure tree, a `light()` evaluating MaterialX's lobes.
 pub fn compile(dag: &Dag, source: &SourceInfo, options: &GdshaderOptions) -> Result<GdshaderOutput, Error> {
+    if let Some(signature) = &dag.signature {
+        let message = format!("a Godot shader is a material, not the function {}", signature.implementation_name());
+        return Err(Error::UnsupportedTarget(message));
+    }
     let shared = CompileOptions {
         group: 0,
         first_binding: 0,

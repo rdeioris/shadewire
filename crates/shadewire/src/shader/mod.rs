@@ -14,5 +14,5 @@ pub mod print;
 mod reserved;
 
 pub use ast::*;
-pub use compile::{Compiled, compile_with, lower};
+pub use compile::{Compiled, compile_with, compile_with_functions, lower};
 pub use compile_options::CompileOptions;

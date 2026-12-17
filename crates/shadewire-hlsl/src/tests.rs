@@ -262,3 +262,35 @@ fn a_stub_is_declared_once_and_called_once_per_argument_list() {
         fixtures::run_tool("dxc", "stub_calls_opacity.hlsl", &whole, &args, &["-Fo", "{dir}/stub_calls_opacity.dxil"]);
     assert_validated("stub_calls_opacity", ran);
 }
+
+#[test]
+fn a_function_compiles_alone_and_beside_a_material_whose_stub_calls_it() {
+    use fixtures::{host_stub_text, host_stub_text_with_functions};
+    let source = shadewire::SourceInfo { source: "t".into(), mtlx_version: "1.39".into() };
+    let alone = compile(&fixtures::function(), &source, &CompileOptions::default()).unwrap();
+    let code = &alone.code;
+    assert!(code.contains("unreal_vt_env_out shadewire_fn_unreal_vt_env(float3 position, float out_) {"), "{code}");
+    let hosts = host_stub_text(&crate::Hlsl::default(), &alone.reflection);
+    let whole = format!(
+        "{code}{hosts}\nfloat4 main() : SV_Target {{\n    \
+         unreal_vt_env_out r = shadewire_fn_unreal_vt_env(float3(1.0, 2.0, 3.0), 0.5);\n    \
+         return float4(r.basecolor, r.out_);\n}}\n"
+    );
+    let args = ["-T", "ps_6_0", "-E", "main", "-HV", "2021"];
+    let ran = fixtures::run_tool("dxc", "function_alone.hlsl", &whole, &args, &["-Fo", "{dir}/function_alone.dxil"]);
+    assert_validated("function_alone", ran);
+
+    let functions = [fixtures::function()];
+    let both = crate::compile_with_functions(&fixtures::stub_calls(), &functions, &source, &CompileOptions::default())
+        .unwrap();
+    let code = &both.code;
+    assert_eq!(code.matches("struct unreal_vt_env_out {").count(), 1, "{code}");
+    let hosts = host_stub_text_with_functions(&crate::Hlsl::default(), &both.reflection, &both.functions);
+    assert!(hosts.contains("return shadewire_fn_unreal_vt_env(position, out_);"), "{hosts}");
+    let whole = format!(
+        "{code}{hosts}\nfloat4 main() : SV_Target {{\n    OpenPbrSurface s = shadewire_eval_surface();\n    \
+         return float4(s.base_color, shadewire_eval_opacity());\n}}\n"
+    );
+    let ran = fixtures::run_tool("dxc", "function_beside.hlsl", &whole, &args, &["-Fo", "{dir}/function_beside.dxil"]);
+    assert_validated("function_beside", ran);
+}

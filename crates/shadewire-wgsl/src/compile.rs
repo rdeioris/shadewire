@@ -14,6 +14,17 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &CompileOptions) -> Resu
     compile_with(dag, source, options, |module, _| crate::print(module))
 }
 
+/// [`compile`] of a material with nodedefs' implementations compiled into its code as functions
+/// (`shadewire::shader::compile_with_functions`).
+pub fn compile_with_functions(
+    dag: &Dag,
+    functions: &[Dag],
+    source: &SourceInfo,
+    options: &CompileOptions,
+) -> Result<Compiled, Error> {
+    shadewire::shader::compile_with_functions(dag, functions, source, options, |module, _| crate::print(module))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

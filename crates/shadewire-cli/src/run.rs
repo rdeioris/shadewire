@@ -208,7 +208,13 @@ fn compile(ir: &MaterialIr, args: &CompileArgs) -> Result<Compiled, Error> {
         Lang::Msl => shadewire_msl::compile(dag, source, &options),
         Lang::Gdshader => {
             let out = shadewire_gdshader::compile(dag, source, &gdshader_options(args))?;
-            Ok(Compiled { code: out.code, opacity_code: None, reflection: out.reflection, dag: out.dag })
+            Ok(Compiled {
+                code: out.code,
+                opacity_code: None,
+                reflection: out.reflection,
+                dag: out.dag,
+                functions: Vec::new(),
+            })
         }
         Lang::Mdl => {
             let name = args.material.clone().unwrap_or_else(|| "material".to_string());

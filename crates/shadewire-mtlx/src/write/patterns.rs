@@ -104,6 +104,8 @@ pub fn write_patterns<'a>(
             NodeKind::Const(_) | NodeKind::Context(_) => {}
             NodeKind::Uniform { .. } if pattern_read || readers == 0 => patterns.write_uniform(id),
             NodeKind::Uniform { .. } => {}
+            // A function's input is read through `interfacename`.
+            NodeKind::Param(_) => {}
             NodeKind::Sample { .. } => patterns.write_sample(dag, plan, index, id)?,
             NodeKind::Op { .. } => patterns.write_op(dag, plan, index, id)?,
             NodeKind::Stub { .. } => patterns.write_stub(dag, plan, id)?,

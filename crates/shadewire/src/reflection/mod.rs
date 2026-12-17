@@ -65,6 +65,10 @@ pub struct Reflection {
     /// The host stubs the code calls (`shadewire_stub_<name>`), in `Dag::stubs` order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stubs: Vec<StubReflection>,
+    /// For a function (a nodedef's implementation, `Dag::signature`): its signature, `function` being the
+    /// `shadewire_fn_<name>` the code defines in place of the entry points. `params` are its outputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function: Option<StubReflection>,
     pub displacement: Option<String>,
     pub approximations: Vec<String>,
     /// The closure tree of a `surface` model; its field names are keys of `params`.
@@ -127,6 +131,7 @@ pub fn reflect(dag: &Dag, bindings: &BindingOptions, source: &SourceInfo) -> Res
         textures: textures::textures(dag, &live, first_texture),
         context: context::context(dag, &live)?,
         stubs: stubs::stubs(dag, &live),
+        function: stubs::function(dag),
         displacement: None,
         approximations,
         closure: dag.surface.closure.clone(),

@@ -167,6 +167,18 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &CompileOptions) -> Resu
     compile_with(dag, source, options, |module, _| print(module))
 }
 
+/// [`compile`] of a material with nodedefs' implementations compiled into its code as functions
+/// (`shadewire::shader::compile_with_functions`). As every function reading resources, a function that reads its
+/// own takes them after its inputs.
+pub fn compile_with_functions(
+    dag: &Dag,
+    functions: &[Dag],
+    source: &SourceInfo,
+    options: &CompileOptions,
+) -> Result<Compiled, Error> {
+    shadewire::shader::compile_with_functions(dag, functions, source, options, |module, _| print(module))
+}
+
 /// The MSL type of an IR value type, for host code: `bool`, `int`, `float` or a `floatN`.
 pub fn msl_type(ty: Type) -> String {
     Msl.ty(&Ty::of(ty))
@@ -231,6 +243,24 @@ mod tests {
         );
         let surface = text.split("shadewire_eval_surface(").nth(1).unwrap().split("\n}\n").next().unwrap();
         assert_eq!(surface.matches("= shadewire_stub_unreal_vt_env(").count(), 2, "two argument lists:\n{text}");
+    }
+
+    #[test]
+    fn a_function_takes_its_own_resources_after_its_inputs() {
+        let source = SourceInfo { source: "t".into(), mtlx_version: "1.39".into() };
+        let functions = [fixtures::function()];
+        let both =
+            compile_with_functions(&fixtures::stub_calls(), &functions, &source, &CompileOptions::default()).unwrap();
+        let text = &both.code;
+        assert_eq!(text.matches("struct unreal_vt_env_out {").count(), 1, "{text}");
+        let prefix = "shadewire_fn_unreal_vt_env";
+        assert!(
+            text.contains(&format!(
+                "unreal_vt_env_out {prefix}(float3 position, float out_, constant {prefix}_Uniforms& {prefix}_u, \
+                 texture2d<float> {prefix}_t0, sampler {prefix}_s0) {{"
+            )),
+            "{text}"
+        );
     }
 
     #[test]

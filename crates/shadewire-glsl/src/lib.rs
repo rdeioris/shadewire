@@ -249,6 +249,19 @@ pub fn compile(dag: &Dag, source: &SourceInfo, options: &CompileOptions, version
     compile_with(dag, source, options, |module, _| print(module, version))
 }
 
+/// [`compile`] of a material with nodedefs' implementations compiled into its code as functions
+/// (`shadewire::shader::compile_with_functions`).
+pub fn compile_with_functions(
+    dag: &Dag,
+    functions: &[Dag],
+    source: &SourceInfo,
+    options: &CompileOptions,
+    version: Version,
+) -> Result<Compiled, Error> {
+    let version = version.check()?;
+    shadewire::shader::compile_with_functions(dag, functions, source, options, |module, _| print(module, version))
+}
+
 /// The GLSL type of an IR value type, for host code: `bool`, `int`, `float` or a `vecN`.
 pub fn glsl_type(ty: Type) -> String {
     Glsl { version: Version::default() }.ty(&Ty::of(ty))

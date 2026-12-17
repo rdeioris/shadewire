@@ -140,6 +140,33 @@ pub fn stub_calls() -> Dag {
     dag
 }
 
+/// An implementation of `stub_decl()`'s nodedef as a function: a texture lookup at texture coordinate 0 tinted by a
+/// uniform, an output from both inputs, and texture coordinate 0 itself.
+pub fn function() -> Dag {
+    let mut dag = Dag::function(stub_decl());
+    let texture = dag.add_texture(TextureDesc {
+        file: "vt.png".into(),
+        colorspace: None,
+        address_u: AddressMode::Periodic,
+        address_v: AddressMode::Periodic,
+        filter: FilterMode::Linear,
+    });
+    let p = add(&mut dag, NodeKind::Param(0), Type::Vector3);
+    let o = add(&mut dag, NodeKind::Param(1), Type::Float);
+    let uv = add(&mut dag, NodeKind::Context(ContextRead::TexCoord { index: 0, ty: Type::Vector2 }), Type::Vector2);
+    let tint =
+        add(&mut dag, NodeKind::Uniform { name: "tint".into(), value: Value::Color3([1.0, 0.5, 0.25]) }, Type::Color3);
+    let sample =
+        add(&mut dag, NodeKind::Sample { texture, uv, default: Value::Color3([0.0; 3]), grad: None }, Type::Color3);
+    let color = add(&mut dag, NodeKind::Op { op: Op::Multiply, args: vec![sample, tint] }, Type::Color3);
+    let length = add(&mut dag, NodeKind::Op { op: Op::Magnitude, args: vec![p] }, Type::Float);
+    let out = add(&mut dag, NodeKind::Op { op: Op::Multiply, args: vec![length, o] }, Type::Float);
+    for (name, ty, node) in [("basecolor", Type::Color3, color), ("out", Type::Float, out), ("uv", Type::Vector2, uv)] {
+        dag.surface.fields.push(SurfaceField { name: name.into(), ty, node });
+    }
+    dag
+}
+
 /// Every color, noise, normal, rotate and hextile op at every result width, so every support library file.
 pub fn library_ops() -> Dag {
     let mut dag = Dag::new("m");
@@ -402,6 +429,43 @@ fn zero_scalar(ty: &crate::shader::Ty) -> crate::shader::Expr {
         Ty::Scalar(Scalar::U32) => Expr::u32(0),
         _ => Expr::f32(0.0),
     }
+}
+
+/// [`host_stubs`] of a material and of the functions compiled beside it (`compile_with_functions`), each function
+/// once: a stub with a function of its nodedef among `functions` returns that function's result at its arguments.
+pub fn host_stubs_with_functions(reflection: &Reflection, functions: &[Reflection]) -> Vec<crate::shader::Item> {
+    use crate::shader::{Expr, Item, Stmt, Ty};
+    let mut out: Vec<Item> = Vec::new();
+    for r in std::iter::once(reflection).chain(functions) {
+        for mut item in host_stubs(r) {
+            let Item::Function(f) = &mut item else { continue };
+            if out.iter().any(|i| matches!(i, Item::Function(g) if g.name == f.name)) {
+                continue;
+            }
+            let stub = r.stubs.iter().find(|s| s.function == f.name);
+            let implementation =
+                functions.iter().filter_map(|r| r.function.as_ref()).find(|i| stub.is_some_and(|s| s.name == i.name));
+            if let Some(implementation) = implementation {
+                let args = f.params.iter().map(|(name, ty)| Expr::name(name.clone(), ty.clone())).collect();
+                let call =
+                    Expr::call(implementation.function.clone(), args, Ty::Struct(implementation.struct_name.clone()));
+                f.body = vec![Stmt::Return(Some(call))];
+            }
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// [`host_stubs_with_functions`] printed in a back end's syntax.
+pub fn host_stub_text_with_functions<S: crate::shader::print::Syntax>(
+    syntax: &S,
+    reflection: &Reflection,
+    functions: &[Reflection],
+) -> String {
+    let printer = crate::shader::print::Printer::new(syntax);
+    let empty = crate::shader::Module::default();
+    host_stubs_with_functions(reflection, functions).iter().map(|s| printer.item(s, &empty)).collect()
 }
 
 /// The definitions of [`host_stubs`] printed in a back end's syntax.

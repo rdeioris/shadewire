@@ -46,6 +46,16 @@ impl ContextSource for Probe {
     fn transform(&mut self, _: TransformKind, _: Space, _: Space, v: [f32; 3]) -> [f32; 3] {
         v
     }
+
+    /// A function's argument: every component different, by input and probe.
+    fn param(&mut self, index: usize, ty: Type) -> Value {
+        let base = 0.2 + 0.1 * index as f32 + 0.05 * self.0 as f32;
+        match ty {
+            Type::Boolean => Value::Boolean((index + self.0 as usize) % 2 == 0),
+            Type::Integer => Value::Integer(index as i32 + self.0 as i32),
+            _ => cut(ty, &[base, base + 0.15, base + 0.3, 1.0]),
+        }
+    }
 }
 
 /// A deterministic texture: every channel varies with the uv and the file, inside `0.25..0.75`, so a colorspace
@@ -106,6 +116,7 @@ fn same_material(a: &Dag, b: &Dag, written: &str, texture_colorspaces: bool) {
     assert_eq!(textures(a), textures(b), "textures\n{written}");
     assert_eq!(a.surface.closure, b.surface.closure, "closure tree\n{written}");
     assert_eq!(stub_reads(a), stub_reads(b), "stub reads\n{written}");
+    assert_eq!(a.signature, b.signature, "function signature\n{written}");
     assert_same_evaluation(a, b, written);
 }
 
