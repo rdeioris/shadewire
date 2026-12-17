@@ -7,8 +7,9 @@
 //!   `shadewire_strings`);
 //! - `shadewire.blender.to_ir`, `.material_names`: `shadewire_blender_to_ir` (with `shadewire_ir_options`),
 //!   `shadewire_blender_material_names`;
-//! - `shadewire.unreal.to_ir`, `.material_names`: `shadewire_unreal_to_ir` (with `shadewire_ir_options`; extras and
-//!   landscape layer images with `shadewire_unreal_to_ir_with`),
+//! - `shadewire.unreal.to_ir`, `.material_names`: `shadewire_unreal_to_ir` (with `shadewire_ir_options`; extras,
+//!   landscape layer images and a virtual texture writer's functions with `shadewire_unreal_to_ir_with`, read with
+//!   `shadewire_ir_function`),
 //!   `shadewire_unreal_material_names`;
 //! - `shadewire_nodes::DocumentBuilder` (a MaterialX document built in memory): `shadewire_builder` with its
 //!   `shadewire_nodegraph` and `shadewire_node` handles, typed `shadewire_value`s and `shadewire_source`s, and
@@ -103,9 +104,10 @@ pub use error::{
 };
 pub use error_kind::shadewire_error_kind;
 pub use ir::{
-    SHADEWIRE_IR_FORMAT_VERSION, shadewire_ir, shadewire_ir_dump, shadewire_ir_free, shadewire_ir_json,
-    shadewire_ir_model, shadewire_ir_optimize, shadewire_ir_source, shadewire_ir_source_version,
-    shadewire_ir_structure_hash, shadewire_ir_warnings, shadewire_mtlx_function_ir, shadewire_mtlx_to_ir,
+    SHADEWIRE_IR_FORMAT_VERSION, shadewire_ir, shadewire_ir_dump, shadewire_ir_free, shadewire_ir_function,
+    shadewire_ir_function_count, shadewire_ir_json, shadewire_ir_model, shadewire_ir_optimize, shadewire_ir_source,
+    shadewire_ir_source_version, shadewire_ir_structure_hash, shadewire_ir_warnings, shadewire_mtlx_function_ir,
+    shadewire_mtlx_to_ir,
 };
 pub use mdl::{shadewire_mdl_material_names, shadewire_mdl_to_ir};
 pub use mdl_modules::{
@@ -128,8 +130,8 @@ pub use target::{
     SHADEWIRE_TARGET_WGSL, shadewire_target, shadewire_target_kind,
 };
 pub use unreal::{
-    SHADEWIRE_UNREAL_OCCLUSION, SHADEWIRE_UNREAL_VIRTUAL_TEXTURE_OUTPUT, shadewire_unreal_material_names,
-    shadewire_unreal_to_ir, shadewire_unreal_to_ir_with,
+    SHADEWIRE_UNREAL_OCCLUSION, shadewire_unreal_landscape, shadewire_unreal_material_names, shadewire_unreal_to_ir,
+    shadewire_unreal_to_ir_with, shadewire_unreal_vt_write,
 };
 pub use version::{
     SHADEWIRE_VERSION_MAJOR, SHADEWIRE_VERSION_MINOR, SHADEWIRE_VERSION_PATCH, shadewire_version,

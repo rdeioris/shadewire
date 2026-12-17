@@ -44,6 +44,17 @@ struct PyIr {
     dag: Dag,
     source: SourceInfo,
     warnings: Vec<String>,
+    functions: Vec<Dag>,
+}
+
+impl PyIr {
+    fn of(ir: shadewire_nodes::MaterialIr) -> PyIr {
+        PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings, functions: ir.functions }
+    }
+
+    fn plain(dag: Dag, source: SourceInfo, warnings: Vec<String>) -> PyIr {
+        PyIr { dag, source, warnings, functions: Vec::new() }
+    }
 }
 
 #[pymethods]
@@ -51,8 +62,11 @@ impl PyIr {
     /// The IR with Shadewire's optimizer run over it: constants folded, identities removed, equal nodes
     /// shared, closures that constant weights turn off pruned, unused nodes dropped.
     fn optimize(&self, py: Python<'_>) -> PyIr {
-        let dag = py.detach(|| shadewire::optimize::optimize(&self.dag));
-        PyIr { dag, source: self.source.clone(), warnings: self.warnings.clone() }
+        let (dag, functions) = py.detach(|| {
+            let functions = self.functions.iter().map(shadewire::optimize::optimize).collect();
+            (shadewire::optimize::optimize(&self.dag), functions)
+        });
+        PyIr { dag, source: self.source.clone(), warnings: self.warnings.clone(), functions }
     }
 
     /// One line per node, field, closure node and approximation: the text `shadewire ir` prints.
@@ -81,6 +95,14 @@ impl PyIr {
     #[getter]
     fn warnings(&self) -> Vec<String> {
         self.warnings.clone()
+    }
+
+    /// The functions the front end made beside the material (a virtual texture writer's, from
+    /// `shadewire.unreal.to_ir(writes=...)`), each an `Ir` of model `function`; `mtlx.from_ir` writes them into
+    /// the material's document.
+    #[getter]
+    fn functions(&self) -> Vec<PyIr> {
+        self.functions.iter().map(|f| PyIr::plain(f.clone(), self.source.clone(), Vec::new())).collect()
     }
 
     /// The structure hash: equal for materials whose generated code is equal (uniform values left out).
@@ -152,7 +174,7 @@ fn to_ir(
     let ir = py
         .detach(|| shadewire_mtlx::to_ir(&text, location.as_deref(), material.as_deref(), &options, &resolver))
         .map_err(error)?;
-    Ok(PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings })
+    Ok(PyIr::of(ir))
 }
 
 /// The implementation of nodedef `nodedef` (a `<nodegraph nodedef=...>` in `text`, its includes or the standard
@@ -178,7 +200,7 @@ fn function_ir(
     let ir = py
         .detach(|| shadewire_mtlx::function_ir(&text, location.as_deref(), &nodedef, &options, &resolver))
         .map_err(error)?;
-    Ok(PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings })
+    Ok(PyIr::of(ir))
 }
 
 /// The nodedefs a MaterialX document (its includes too) implements with nodegraphs, in document order: what
@@ -246,7 +268,8 @@ fn list_dependencies(py: Python<'_>, text: String, location: Option<String>) -> 
 #[pyo3(signature = (ir, inline=false, name="material"))]
 fn from_ir(py: Python<'_>, ir: &PyIr, inline: bool, name: &str) -> PyResult<(String, Vec<String>)> {
     let options = shadewire_mtlx::WriteOptions { inline, name: name.to_string(), ..Default::default() };
-    let written = py.detach(|| shadewire_mtlx::from_ir(&ir.dag, &options)).map_err(error)?;
+    let written =
+        py.detach(|| shadewire_mtlx::from_ir_with_functions(&ir.dag, &ir.functions, &options)).map_err(error)?;
     Ok((written.text, written.warnings))
 }
 
@@ -273,7 +296,7 @@ fn blender_to_ir(
         options.working_colorspace = colorspace;
     }
     let ir = py.detach(|| shadewire_blender::to_ir(&text, material.as_deref(), &options)).map_err(error)?;
-    Ok(PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings })
+    Ok(PyIr::of(ir))
 }
 
 /// The names of a Blender graph document's materials, in document order.
@@ -288,8 +311,12 @@ fn blender_material_names(py: Python<'_>, text: String) -> PyResult<Vec<String>>
 /// An Unreal material graph (the `shadewire-unreal-graph` JSON the Unreal plugin writes) to the IR (not
 /// optimized). `material` picks one by name or path (None: the document's only one); `models`, `working_colorspace`
 /// and `values_as_uniforms` as `shadewire.mtlx.to_ir`'s. What was dropped or approximated is in `Ir.warnings`.
+/// `writes`, `(asset, material_type)` pairs, are the runtime virtual textures the primitives the material is
+/// written for draw it into: one function per texture in `Ir.functions`. `landscape`, `((x, y, z), (quad_x,
+/// quad_y))` in centimetres, places a landscape material's texture coordinate 0 in those functions.
 #[pyfunction]
-#[pyo3(name = "to_ir", signature = (text, material=None, models=None, working_colorspace=None, values_as_uniforms=true))]
+#[pyo3(name = "to_ir", signature = (text, material=None, models=None, working_colorspace=None, values_as_uniforms=true, writes=None, landscape=None))]
+#[allow(clippy::too_many_arguments)]
 fn unreal_to_ir(
     py: Python<'_>,
     text: String,
@@ -297,6 +324,8 @@ fn unreal_to_ir(
     models: Option<Vec<String>>,
     working_colorspace: Option<String>,
     values_as_uniforms: bool,
+    writes: Option<Vec<(String, String)>>,
+    landscape: Option<([f64; 3], [f64; 2])>,
 ) -> PyResult<PyIr> {
     let mut options = IrOptions { values_as_uniforms, ..IrOptions::default() };
     if let Some(models) = models {
@@ -305,8 +334,18 @@ fn unreal_to_ir(
     if let Some(colorspace) = working_colorspace {
         options.working_colorspace = colorspace;
     }
-    let ir = py.detach(|| shadewire_unreal::to_ir(&text, material.as_deref(), &options)).map_err(error)?;
-    Ok(PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings })
+    let writer = writes.map(|writes| shadewire_unreal::WriterContext {
+        writes: writes
+            .into_iter()
+            .map(|(asset, material_type)| shadewire_unreal::VirtualTextureWrite { asset, material_type })
+            .collect(),
+        landscape: landscape.map(|(location, quad_size)| shadewire_unreal::LandscapeTransform { location, quad_size }),
+    });
+    let extras = shadewire_unreal::Extras::default();
+    let ir = py
+        .detach(|| shadewire_unreal::to_ir_with(&text, material.as_deref(), &options, extras, writer.as_ref()))
+        .map_err(error)?;
+    Ok(PyIr::of(ir))
 }
 
 /// The names of an Unreal graph document's materials, in document order.
@@ -369,7 +408,7 @@ fn mdl_to_ir(
             )
         })
         .map_err(error)?;
-    Ok(PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings })
+    Ok(PyIr::of(ir))
 }
 
 /// A Python value as an MDL argument's value (see `mdl_to_ir`); a TypeError naming `name` when it is none of them.
@@ -497,7 +536,7 @@ impl PyCompiled {
     /// The IR the code was printed from, with the warnings of the IR the compile started from.
     #[getter]
     fn ir(&self) -> PyIr {
-        PyIr { dag: self.dag.clone(), source: self.source.clone(), warnings: self.warnings.clone() }
+        PyIr::plain(self.dag.clone(), self.source.clone(), self.warnings.clone())
     }
 
     fn __repr__(&self) -> String {

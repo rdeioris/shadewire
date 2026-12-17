@@ -107,7 +107,7 @@ fn layer_image(l: &mut Lowerer, layers: &LandscapeLayers, file: &str, origin: &s
     let (w, h) = (layers.size[0] as f64, layers.size[1] as f64);
     let scale = [(1.0 / w) as f32, (1.0 / h) as f32];
     let offset = [((0.5 - layers.min[0]) / w) as f32, (1.0 + (layers.min[1] - 1.5) / h) as f32];
-    let tc = l.e.context(ContextRead::TexCoord { index: 0, ty: Type::Vector2 }, origin);
+    let tc = l.texcoord(0, origin)?;
     let scale = l.kv(&scale, origin);
     let offset = l.kv(&offset, origin);
     let scaled = l.op2("multiply", tc, scale, origin)?;

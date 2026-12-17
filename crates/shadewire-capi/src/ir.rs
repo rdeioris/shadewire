@@ -170,6 +170,55 @@ pub unsafe extern "C" fn shadewire_ir_optimize(
     }
 }
 
+/// The number of functions `ir` carries beside its material (a virtual texture writer's, from
+/// `shadewire_unreal_to_ir_with`); 0 when `ir` is NULL.
+///
+/// # Safety
+/// `ir` must be NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shadewire_ir_function_count(ir: *const shadewire_ir) -> usize {
+    unsafe { ir.as_ref() }.map_or(0, |h| h.ir.functions.len())
+}
+
+/// Function `index` of `ir` as an IR handle of its own (model "function"), written to `out`: to compile, alone or
+/// with `shadewire_compile_with_functions`, or to write. It has `ir`'s source and no warnings (`ir` has them).
+/// `*out` is written only on success.
+///
+/// # Safety
+/// `ir` must be a live handle (NULL is an error); `out` valid for writing a pointer; `error` NULL or valid for writing
+/// a pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shadewire_ir_function(
+    ir: *const shadewire_ir,
+    index: usize,
+    out: *mut *mut shadewire_ir,
+    error: *mut *mut shadewire_error,
+) -> shadewire_status {
+    unsafe {
+        guarded(
+            error,
+            AssertUnwindSafe(|| {
+                if out.is_null() {
+                    return Err(CapiError::Argument("out is NULL".to_string()));
+                }
+                let ir = borrow(ir)?;
+                let Some(dag) = ir.functions.get(index) else {
+                    return Err(CapiError::Argument(format!(
+                        "index {index}: the IR has {} functions",
+                        ir.functions.len()
+                    )));
+                };
+                *out = Box::into_raw(Box::new(shadewire_ir::new(MaterialIr::new(
+                    dag.clone(),
+                    ir.source.clone(),
+                    Vec::new(),
+                ))));
+                Ok(())
+            }),
+        )
+    }
+}
+
 /// The shading model name (for example "standard_surface"), valid until `ir` is freed; NULL when `ir` is NULL.
 ///
 /// # Safety

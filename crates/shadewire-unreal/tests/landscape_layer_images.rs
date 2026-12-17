@@ -100,7 +100,8 @@ fn the_parsed_layers_place_texel_zero_on_the_extents_corner() {
 #[test]
 fn a_weight_is_its_image_at_the_vertexs_texel_centre() {
     let ir =
-        to_ir_with_layers(&document("Grass Layer"), None, &IrOptions::default(), Extras::default(), &layers()).unwrap();
+        to_ir_with_layers(&document("Grass Layer"), None, &IrOptions::default(), Extras::default(), &layers(), None)
+            .unwrap();
     assert!(ir.dag.nodes.iter().all(|n| !matches!(n.kind, NodeKind::Context(ContextRead::GeomProp { .. }))));
     assert_eq!(image_files(&ir), ["layers/Grass_Layer.png"]);
     // The vertex (12, 21) is texel column 2, row 1 (rows from the top): u = 2.5 / 5, v = 1 - 1.5 / 4.
@@ -125,7 +126,8 @@ fn rows_run_down_the_landscape_as_down_the_image() {
             Some([uv[1], 0.0, 0.0, 1.0])
         }
     }
-    let ir = to_ir_with_layers(&document("Rock"), None, &IrOptions::default(), Extras::default(), &layers()).unwrap();
+    let ir =
+        to_ir_with_layers(&document("Rock"), None, &IrOptions::default(), Extras::default(), &layers(), None).unwrap();
     let read = |quads: [f32; 2]| {
         let s = eval_surface(&ir.dag, &mut Landscape { quads }, &V);
         s.iter().find(|(n, _)| n == "base_color").unwrap().1.floats()[0]
@@ -139,7 +141,8 @@ fn rows_run_down_the_landscape_as_down_the_image() {
 
 #[test]
 fn a_layer_the_export_does_not_list_weighs_nothing() {
-    let ir = to_ir_with_layers(&document("Snow"), None, &IrOptions::default(), Extras::default(), &layers()).unwrap();
+    let ir =
+        to_ir_with_layers(&document("Snow"), None, &IrOptions::default(), Extras::default(), &layers(), None).unwrap();
     assert!(image_files(&ir).is_empty());
     assert!(ir.warnings.iter().any(|w| w.contains("no paint layer \"Snow\"")), "{:?}", ir.warnings);
 }
@@ -157,7 +160,7 @@ fn without_the_layers_a_weight_is_still_its_geomprop() {
 #[test]
 fn the_materialx_reads_the_images_and_no_geomprop() {
     let options = IrOptions { models: vec!["open_pbr_surface".to_string()], ..IrOptions::default() };
-    let ir = to_ir_with_layers(&document("Grass Layer"), None, &options, Extras::default(), &layers()).unwrap();
+    let ir = to_ir_with_layers(&document("Grass Layer"), None, &options, Extras::default(), &layers(), None).unwrap();
     let written = shadewire_mtlx::from_ir(&ir.dag, &shadewire_mtlx::WriteOptions::default()).unwrap().text;
     assert!(written.contains(r#"value="layers/Grass_Layer.png""#), "{written}");
     assert!(!written.contains("geompropvalue"), "{written}");

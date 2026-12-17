@@ -54,3 +54,35 @@ def test_the_written_materialx_reads_again():
 def test_a_bad_document_is_an_error():
     with pytest.raises(shadewire.ShadewireError):
         unreal.to_ir("{not json")
+
+
+def test_a_virtual_texture_writer_carries_its_functions():
+    graph = {
+        "format": "shadewire-unreal-graph", "version": 1, "producer": "test", "substrate": False,
+        "materials": [{
+            "path": "/Game/Test/M_Ground.M_Ground", "name": "M_Ground", "class": "Material", "parent": None,
+            "settings": {
+                "MaterialDomain": "MD_Surface", "BlendMode": "BLEND_Opaque", "ShadingModel": "MSM_DefaultLit",
+                "TwoSided": False, "bTangentSpaceNormal": True, "bUseMaterialAttributes": False,
+                "OpacityMaskClipValue": 0.3333, "TranslucencyLightingMode": "TLM_VolumetricNonDirectional",
+                "bIsThinSurface": False, "ShadingModels": ["MSM_DefaultLit"],
+            },
+            "pins": [],
+            "expressions": [
+                {"name": "Rough", "class": "MaterialExpressionConstant", "properties": {"R": 0.7}, "inputs": [],
+                 "outputs": [{"name": "", "mask": None}]},
+                {"name": "Write", "class": "MaterialExpressionRuntimeVirtualTextureOutput", "properties": {},
+                 "inputs": [{"index": 2, "name": "Roughness", "from": ["Rough", 0], "mask": None}], "outputs": []},
+            ],
+        }],
+        "parents": [], "functions": [], "textures": [],
+    }
+    text = json.dumps(graph)
+    assert unreal.to_ir(text).functions == []
+    ir = unreal.to_ir(text, writes=[("/Game/RVT/RVT_Env.RVT_Env", "BaseColor_Normal_Roughness")],
+                      landscape=((0.0, 0.0, 0.0), (100.0, 100.0)))
+    [function] = ir.functions
+    assert function.model == "function"
+    assert shadewire.wgsl.compile(function).reflection["function"]["function"] == "shadewire_fn_unreal_vt_RVT_Env"
+    written, _ = mtlx.from_ir(ir, name="M_Ground")
+    assert '<nodegraph name="NG_unreal_vt_RVT_Env" nodedef="ND_unreal_vt_RVT_Env">' in written

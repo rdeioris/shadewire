@@ -10,17 +10,19 @@ pub mod lower;
 
 pub use document::material_names;
 pub use lower::Extras;
-pub use lower::fallback::{
-    VIRTUAL_TEXTURE_CHANNELS, VIRTUAL_TEXTURE_PREFIX, parse_virtual_texture_geomprop, virtual_texture_geomprop,
-};
 pub use lower::landscape::LandscapeLayers;
+pub use lower::virtual_texture::{
+    LandscapeTransform, VIRTUAL_TEXTURE_CHANNELS, VirtualTextureWrite, WriterContext, stored_channels,
+    virtual_texture_name, virtual_texture_stub,
+};
 /// The options and result types of [`to_ir`], re-exported so an Unreal user needs one crate.
 pub use shadewire_nodes::{IrOptions, MaterialIr};
 
 use shadewire::Error;
 
 /// The material `material` (by name or path; the document's only one when `None`) of a `shadewire-unreal-graph`
-/// document as IR for `options`, with the warnings of what was dropped or approximated.
+/// document as IR for `options`, with the warnings of what was dropped or approximated. A runtime virtual texture
+/// sample is a call of the texture's host stub, `ND_unreal_vt_<asset>` ([`virtual_texture_stub`]).
 pub fn to_ir(text: &str, material: Option<&str>, options: &IrOptions) -> Result<MaterialIr, Error> {
     let doc = document::parse(text)?;
     let material = document::pick_material(&doc, material)?;
@@ -36,18 +38,23 @@ pub fn to_ir_with_occlusion(text: &str, material: Option<&str>, options: &IrOpti
     lower::lower_with_occlusion(&doc, material, options)
 }
 
-/// [`to_ir`] with `extras`: the ambient occlusion field (as [`to_ir_with_occlusion`]) and what the material writes
-/// into runtime virtual textures (`Extras::virtual_texture_output`), for a host that answers other materials'
-/// virtual texture samples (the geomprops [`virtual_texture_geomprop`] names) with them.
+/// [`to_ir`] with `extras` (the ambient occlusion field, as [`to_ir_with_occlusion`]) and, for the primitives of
+/// `writer`, the functions of the virtual textures they draw the material into, in `MaterialIr::functions`: for
+/// each, `ND_unreal_vt_<asset>` implemented from the material's Runtime Virtual Texture Output inputs (the channels
+/// its material type stores) at the function's `position`, which the material's world position reads are. With
+/// `writer.landscape`, texture coordinate 0 is the landscape coordinates of `position`. The normal stays a host
+/// read, the writer surface's normal where the host calls the function. `shadewire_mtlx::from_ir_with_functions`
+/// writes the material and its functions as one document.
 pub fn to_ir_with(
     text: &str,
     material: Option<&str>,
     options: &IrOptions,
     extras: Extras,
+    writer: Option<&WriterContext>,
 ) -> Result<MaterialIr, Error> {
     let doc = document::parse(text)?;
     let material = document::pick_material(&doc, material)?;
-    lower::lower_with(&doc, material, options, extras)
+    lower::lower_with(&doc, material, options, extras, writer)
 }
 
 /// [`to_ir_with`], with the landscape's paint layers read from their images (`layers`, from the layer export's
@@ -60,8 +67,9 @@ pub fn to_ir_with_layers(
     options: &IrOptions,
     extras: Extras,
     layers: &LandscapeLayers,
+    writer: Option<&WriterContext>,
 ) -> Result<MaterialIr, Error> {
     let doc = document::parse(text)?;
     let material = document::pick_material(&doc, material)?;
-    lower::lower_with_layers(&doc, material, options, extras, Some(layers))
+    lower::lower_with_layers(&doc, material, options, extras, Some(layers), writer)
 }

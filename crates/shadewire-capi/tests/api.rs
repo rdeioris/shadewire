@@ -786,3 +786,72 @@ fn a_function_compiles_beside_the_material_calling_its_stub() {
     unsafe { shadewire_ir_free(material) };
     unsafe { shadewire_ir_free(function) };
 }
+
+#[test]
+fn an_unreal_writer_carries_its_virtual_texture_functions() {
+    let graph = serde_json::json!({
+        "format": "shadewire-unreal-graph", "version": 1, "producer": "test", "substrate": false,
+        "materials": [{
+            "path": "/Game/Test/M_Ground.M_Ground", "name": "M_Ground", "class": "Material", "parent": null,
+            "settings": {
+                "MaterialDomain": "MD_Surface", "BlendMode": "BLEND_Opaque", "ShadingModel": "MSM_DefaultLit",
+                "TwoSided": false, "bTangentSpaceNormal": true, "bUseMaterialAttributes": false,
+                "OpacityMaskClipValue": 0.3333, "TranslucencyLightingMode": "TLM_VolumetricNonDirectional",
+                "bIsThinSurface": false, "ShadingModels": ["MSM_DefaultLit"]
+            },
+            "pins": [],
+            "expressions": [
+                { "name": "Rough", "class": "MaterialExpressionConstant", "properties": { "R": 0.7 }, "inputs": [],
+                  "outputs": [{ "name": "", "mask": null }] },
+                { "name": "Write", "class": "MaterialExpressionRuntimeVirtualTextureOutput", "properties": {},
+                  "inputs": [{ "index": 2, "name": "Roughness", "from": ["Rough", 0], "mask": null }], "outputs": [] }
+            ]
+        }],
+        "parents": [], "functions": [], "textures": []
+    })
+    .to_string();
+    let asset = CString::new("/Game/RVT/RVT_Env.RVT_Env").unwrap();
+    let material_type = CString::new("BaseColor_Normal_Roughness").unwrap();
+    let writes = [shadewire_unreal_vt_write { asset: asset.as_ptr(), material_type: material_type.as_ptr() }];
+    let landscape = shadewire_unreal_landscape { location: [0.0; 3], quad_size: [100.0, 100.0] };
+    let (mut ir, mut error) = (null_mut(), null_mut());
+    let status = unsafe {
+        shadewire_unreal_to_ir_with(
+            graph.as_ptr().cast(),
+            graph.len(),
+            null(),
+            null(),
+            0,
+            null(),
+            0,
+            null(),
+            writes.as_ptr(),
+            1,
+            &landscape,
+            &mut ir,
+            &mut error,
+        )
+    };
+    assert_eq!(status, shadewire_status::SHADEWIRE_OK);
+    assert_eq!(unsafe { shadewire_ir_function_count(ir) }, 1);
+    let mut function = null_mut();
+    assert_eq!(unsafe { shadewire_ir_function(ir, 0, &mut function, &mut error) }, shadewire_status::SHADEWIRE_OK);
+    assert_eq!(text_of_model(function), "function");
+    let compiled = compile(function, null());
+    assert_eq!(text(unsafe { shadewire_compiled_model_struct(compiled) }), "unreal_vt_RVT_Env_out");
+    unsafe { shadewire_compiled_free(compiled) };
+    assert_eq!(unsafe { shadewire_ir_function(ir, 1, &mut function, &mut error) }, shadewire_status::SHADEWIRE_ERROR);
+    unsafe { shadewire_error_free(error) };
+
+    let mut document = null_mut();
+    let status = unsafe { shadewire_ir_to_mtlx(ir, false, null(), &mut document, &mut error) };
+    assert_eq!(status, shadewire_status::SHADEWIRE_OK);
+    let mtlx = text(unsafe { shadewire_document_text(document, null_mut()) });
+    assert!(mtlx.contains(r#"<nodegraph name="NG_unreal_vt_RVT_Env" nodedef="ND_unreal_vt_RVT_Env">"#), "{mtlx}");
+    unsafe { shadewire_document_free(document) };
+    unsafe { shadewire_ir_free(ir) };
+}
+
+fn text_of_model(ir: *const shadewire_ir) -> String {
+    text(unsafe { shadewire_ir_model(ir) })
+}

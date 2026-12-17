@@ -24,8 +24,41 @@ impl<'a> Lowerer<'a> {
 
     /// UV set `index` in Unreal's convention.
     pub fn unreal_uv(&mut self, index: u32, origin: &str) -> Result<NodeId, Error> {
-        let uv = self.e.context(ContextRead::TexCoord { index, ty: Type::Vector2 }, origin);
+        let uv = self.texcoord(index, origin)?;
         self.flip_v(uv, origin)
+    }
+
+    /// UV set `index` in Shadewire's convention. In a landscape writer's function texture coordinate 0, which holds
+    /// landscape coordinates, is made from `position`: `(position.xy - location.xy) / quad_size` is Unreal's,
+    /// flipped to Shadewire's.
+    pub fn texcoord(&mut self, index: u32, origin: &str) -> Result<NodeId, Error> {
+        if index == 0
+            && let (Some(position), Some(landscape)) = (self.position, self.landscape)
+        {
+            if let Some(uv) = self.texcoord0 {
+                return Ok(uv);
+            }
+            let location = [landscape.location[0] as f32, landscape.location[1] as f32];
+            let quad = [landscape.quad_size[0] as f32, landscape.quad_size[1] as f32];
+            let xy = self.cast(position, 2, origin)?;
+            let location = self.kv(&location, origin);
+            let quad = self.kv(&quad, origin);
+            let local = self.op2("subtract", xy, location, origin)?;
+            let unreal = self.op2("divide", local, quad, origin)?;
+            let uv = self.flip_v(unreal, origin)?;
+            self.texcoord0 = Some(uv);
+            return Ok(uv);
+        }
+        Ok(self.e.context(ContextRead::TexCoord { index, ty: Type::Vector2 }, origin))
+    }
+
+    /// The shading point in Unreal's world: a writer function's `position`, else the geometry's.
+    pub fn world_position(&mut self, origin: &str) -> Result<NodeId, Error> {
+        if let Some(position) = self.position {
+            return Ok(position);
+        }
+        let p = self.e.context(ContextRead::Position(Space::World), origin);
+        self.unreal_point(p, origin)
     }
 
     /// A Shadewire world point as Unreal's.
@@ -152,7 +185,7 @@ pub fn sample(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeId, Error
         Some(uv) => l.flip_v(uv, &o)?,
         None => {
             let index = x.number_or("ConstCoordinate", 0.0) as u32;
-            l.e.context(ContextRead::TexCoord { index, ty: Type::Vector2 }, &o)
+            l.texcoord(index, &o)?
         }
     };
     let inputs = vec![
@@ -290,8 +323,7 @@ pub fn world_position(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeI
     if x.text("WorldPositionShaderOffset").is_some_and(|m| m != "WPT_Default") {
         l.warn(f, x, "read without the shader offset choice, as the absolute position");
     }
-    let p = l.e.context(ContextRead::Position(Space::World), &o);
-    l.unreal_point(p, &o)
+    l.world_position(&o)
 }
 
 pub fn vertex_normal(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeId, Error> {

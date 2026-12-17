@@ -197,7 +197,7 @@ fn blend_material_attributes_lerps_every_pin_with_unreal_defaults_for_unset_ones
 }
 
 #[test]
-fn a_runtime_virtual_texture_reads_its_geomprops_at_the_width_of_each_output() {
+fn a_runtime_virtual_texture_is_one_stub_call_read_at_the_width_of_each_output() {
     let sample = json!({
         "name": "Rvt",
         "class": "MaterialExpressionRuntimeVirtualTextureSample",
@@ -235,31 +235,26 @@ fn a_runtime_virtual_texture_reads_its_geomprops_at_the_width_of_each_output() {
     let attributes = to_ir(&attributes, None, &options).unwrap();
     let direct = to_ir(&direct, None, &options).unwrap();
     assert!(attributes.warnings.iter().any(|w| w.contains("runtime virtual texture")), "{:?}", attributes.warnings);
-    // Each output read is the landscape's geomprop at its width (0 by default: what the host without them sees).
+    // Each output read is an output of one call of the texture's stub (0 by default: what a host without it sees).
     let mut reads: Vec<(String, shadewire::Type)> = attributes
         .dag
         .nodes
         .iter()
         .filter_map(|n| match &n.kind {
-            shadewire::NodeKind::Context(shadewire::ContextRead::GeomProp { name, ty }) => Some((name.clone(), *ty)),
+            shadewire::NodeKind::Stub { stub, output, .. } => {
+                Some((attributes.dag.stubs[*stub].outputs[*output].0.clone(), n.ty))
+            }
             _ => None,
         })
         .collect();
     reads.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         reads,
-        vec![
-            ("unreal_rvt_BaseColor_RVT_Environment".to_string(), shadewire::Type::Vector3),
-            ("unreal_rvt_Roughness_RVT_Environment".to_string(), shadewire::Type::Float),
-        ]
+        vec![("basecolor".to_string(), shadewire::Type::Color3), ("roughness".to_string(), shadewire::Type::Float)]
     );
-    let mut defaults = attributes.dag.clone();
-    for node in &mut defaults.nodes {
-        if let shadewire::NodeKind::Context(shadewire::ContextRead::GeomProp { name, .. }) = &node.kind {
-            node.kind = shadewire::NodeKind::Const(attributes.dag.geomprop_defaults[name].clone());
-        }
-    }
-    defaults.geomprop_defaults.clear();
+    assert_eq!(attributes.dag.stubs.len(), 1);
+    assert_eq!(attributes.dag.stubs[0].name, "unreal_vt_RVT_Environment");
+    let (defaults, _) = shadewire::stub::stubs_as_defaults(&attributes.dag);
     assert_same_evaluation(&defaults, &direct.dag, "a runtime virtual texture's outputs at their defaults");
 }
 

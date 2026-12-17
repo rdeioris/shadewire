@@ -23,7 +23,9 @@ pub struct shadewire_document {
 ///
 /// `inline_nodes` writes library nodes as their expansions instead of by name. `name` (NUL-terminated, may be NULL
 /// for "material") names the `surfacematerial`; the nodegraph is `NG_` and that name. The shadewire definitions the
-/// document needs are embedded in it. `*out` is written only on success.
+/// document needs are embedded in it. The functions the IR carries (`shadewire_ir_function`: a virtual texture
+/// writer's) are written into the document after the material, each its nodedef and nodegraph. `*out` is written
+/// only on success.
 ///
 /// # Safety
 /// `ir` must be a live handle (NULL is an error); `name` must be NULL or a valid NUL-terminated string; `out` must be
@@ -46,7 +48,7 @@ pub unsafe extern "C" fn shadewire_ir_to_mtlx(
                 let ir = borrow(ir)?;
                 let name = opt_cstr(name)?.unwrap_or("material");
                 let options = WriteOptions { inline: inline_nodes, name: name.to_string(), ..WriteOptions::default() };
-                let written = shadewire_mtlx::from_ir(&ir.dag, &options)?;
+                let written = shadewire_mtlx::from_ir_with_functions(&ir.dag, &ir.functions, &options)?;
                 let warnings = written.warnings.into_iter().map(c_string).collect();
                 *out = Box::into_raw(Box::new(shadewire_document { text: c_string(written.text), warnings }));
                 Ok(())

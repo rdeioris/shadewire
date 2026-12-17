@@ -13,11 +13,6 @@
 // surface field `occlusion` (a float, clamped to 0..1).
 #define SHADEWIRE_UNREAL_OCCLUSION 1
 
-// `shadewire_unreal_to_ir_with`'s `extras` bit: what the material writes into runtime virtual textures, each linked
-// input of its Runtime Virtual Texture Output as a surface field `rvt_<input>` (`rvt_basecolor`, `rvt_worldheight`,
-// ...), which `shadewire_ir_to_mtlx` writes as nodegraph outputs of those names.
-#define SHADEWIRE_UNREAL_VIRTUAL_TEXTURE_OUTPUT 2
-
 // The major version of the header; compare with `shadewire_version() >> 16` to check the library.
 #define SHADEWIRE_VERSION_MAJOR 0
 
@@ -303,6 +298,21 @@ typedef struct shadewire_mdl_modules_options {
   const char *const *paths;
   size_t path_count;
 } shadewire_mdl_modules_options;
+
+// A runtime virtual texture the primitives a material is written for draw it into: `asset` its object path
+// (`/Game/RVT/RVT_Env.RVT_Env`) or name, `material_type` its `ERuntimeVirtualTextureMaterialType` name
+// (`BaseColor_Normal_Specular`); both NUL-terminated, neither NULL.
+typedef struct shadewire_unreal_vt_write {
+  const char *asset;
+  const char *material_type;
+} shadewire_unreal_vt_write;
+
+// A landscape's place in the world, for its material's virtual texture functions: the actor's `location` and the
+// size of a quad along X and Y (`quad_size`, the actor's scale), in centimetres. A landscape is not rotated.
+typedef struct shadewire_unreal_landscape {
+  double location[3];
+  double quad_size[2];
+} shadewire_unreal_landscape;
 
 // `floats` holds `count` floats: 1 for a float, 3 for a color3, and so on for every float-based type.
 #define SHADEWIRE_VALUE_FLOATS 0
@@ -691,7 +701,9 @@ void shadewire_dependencies_free(struct shadewire_dependencies *d);
 //
 // `inline_nodes` writes library nodes as their expansions instead of by name. `name` (NUL-terminated, may be NULL
 // for "material") names the `surfacematerial`; the nodegraph is `NG_` and that name. The shadewire definitions the
-// document needs are embedded in it. `*out` is written only on success.
+// document needs are embedded in it. The functions the IR carries (`shadewire_ir_function`: a virtual texture
+// writer's) are written into the document after the material, each its nodedef and nodegraph. `*out` is written
+// only on success.
 //
 // # Safety
 // `ir` must be a live handle (NULL is an error); `name` must be NULL or a valid NUL-terminated string; `out` must be
@@ -817,6 +829,25 @@ shadewire_status shadewire_mtlx_function_ir(const char *text,
 // `ir` must be a live handle (NULL is an error); `out` valid for writing a pointer; `error` NULL or valid for writing
 // a pointer.
 shadewire_status shadewire_ir_optimize(const struct shadewire_ir *ir,
+                                       struct shadewire_ir **out,
+                                       struct shadewire_error **error);
+
+// The number of functions `ir` carries beside its material (a virtual texture writer's, from
+// `shadewire_unreal_to_ir_with`); 0 when `ir` is NULL.
+//
+// # Safety
+// `ir` must be NULL or a live handle.
+size_t shadewire_ir_function_count(const struct shadewire_ir *ir);
+
+// Function `index` of `ir` as an IR handle of its own (model "function"), written to `out`: to compile, alone or
+// with `shadewire_compile_with_functions`, or to write. It has `ir`'s source and no warnings (`ir` has them).
+// `*out` is written only on success.
+//
+// # Safety
+// `ir` must be a live handle (NULL is an error); `out` valid for writing a pointer; `error` NULL or valid for writing
+// a pointer.
+shadewire_status shadewire_ir_function(const struct shadewire_ir *ir,
+                                       size_t index,
                                        struct shadewire_ir **out,
                                        struct shadewire_error **error);
 
@@ -1095,16 +1126,25 @@ shadewire_status shadewire_unreal_to_ir(const char *text,
                                         struct shadewire_ir **out,
                                         struct shadewire_error **error);
 
-// As `shadewire_unreal_to_ir`, with the surface fields the `extras` bits (`SHADEWIRE_UNREAL_*`) ask for and,
-// when `landscape` is not NULL, the landscape's paint layers read from their images instead of the geomprops
-// `landscape_layer_<name>`. `landscape` is the `landscape.json` the plugin's layer export writes (`landscape_len`
-// bytes of UTF-8, not NUL-terminated); `layers_folder` (NULL for none) is the folder its images are referenced
-// under, `/`-separated (`"layers"` makes `layers/Grass.png`). Unknown `extras` bits are SHADEWIRE_ERROR_ARGUMENT.
+// As `shadewire_unreal_to_ir`, with:
+//
+// - the surface fields the `extras` bits (`SHADEWIRE_UNREAL_*`) ask for; unknown bits are
+//   SHADEWIRE_ERROR_ARGUMENT;
+// - when `landscape` is not NULL, the landscape's paint layers read from their images instead of the geomprops
+//   `landscape_layer_<name>`. `landscape` is the `landscape.json` the plugin's layer export writes
+//   (`landscape_len` bytes of UTF-8, not NUL-terminated); `layers_folder` (NULL for none) is the folder its images
+//   are referenced under, `/`-separated (`"layers"` makes `layers/Grass.png`);
+// - for a writer, the `write_count` virtual textures `writes` (NULL when 0) the primitives draw the material into:
+//   one function per texture, `ND_unreal_vt_<asset>` implemented from the material's Runtime Virtual Texture
+//   Output at its `position`, read with `shadewire_ir_function` and written into the material's document by
+//   `shadewire_ir_to_mtlx`. `landscape_transform` (NULL for none) places a landscape material's texture
+//   coordinate 0 as a function of `position`.
+//
 // `*out` is written only on success.
 //
 // # Safety
 // As `shadewire_unreal_to_ir`; `landscape` NULL or holding `landscape_len` readable bytes, `layers_folder` NULL or
-// NUL-terminated.
+// NUL-terminated, `writes` NULL or holding `write_count` valid entries, `landscape_transform` NULL or valid.
 shadewire_status shadewire_unreal_to_ir_with(const char *text,
                                              size_t len,
                                              const char *material,
@@ -1113,6 +1153,9 @@ shadewire_status shadewire_unreal_to_ir_with(const char *text,
                                              const char *landscape,
                                              size_t landscape_len,
                                              const char *layers_folder,
+                                             const struct shadewire_unreal_vt_write *writes,
+                                             size_t write_count,
+                                             const struct shadewire_unreal_landscape *landscape_transform,
                                              struct shadewire_ir **out,
                                              struct shadewire_error **error);
 

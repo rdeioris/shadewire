@@ -11,6 +11,7 @@ pub mod substrate;
 pub mod surface;
 pub mod texture;
 pub mod vector;
+pub mod virtual_texture;
 
 use std::collections::{HashMap, HashSet};
 
@@ -52,6 +53,16 @@ pub struct Lowerer<'a> {
     pub warnings: Vec<String>,
     /// The landscape's paint layers as images: when set, a layer's weight is read from its image, not a geomprop.
     pub landscape_layers: Option<landscape::LandscapeLayers>,
+    /// In a virtual texture writer's function, its `position` parameter (Unreal's world, centimetres): what the
+    /// material's world position reads.
+    pub position: Option<NodeId>,
+    /// In a landscape writer's function, the landscape's transform: texture coordinate 0 is a function of
+    /// `position`.
+    pub landscape: Option<virtual_texture::LandscapeTransform>,
+    /// That texture coordinate 0, once made.
+    texcoord0: Option<NodeId>,
+    /// Where each runtime virtual texture sample reads, by frame and expression.
+    pub sample_positions: virtual_texture::SamplePositions,
 }
 
 /// The vector type with `n` components, a float for one.
@@ -87,6 +98,10 @@ impl<'a> Lowerer<'a> {
             uniforms: HashMap::new(),
             trees: HashMap::new(),
             landscape_layers: None,
+            position: None,
+            landscape: None,
+            texcoord0: None,
+            sample_positions: HashMap::new(),
             warnings: Vec::new(),
         }
     }
@@ -205,7 +220,7 @@ impl<'a> Lowerer<'a> {
             "SubstrateTransmittanceToMFP" => substrate::transmittance_to_mfp(self, f, x, out),
             "SubstrateThinFilm" => substrate::thin_film(self, f, x, out),
             "RuntimeVirtualTextureSample" | "RuntimeVirtualTextureSampleParameter" => {
-                fallback::virtual_texture(self, f, x, out)
+                virtual_texture::virtual_texture(self, f, x, out)
             }
             _ => fallback::neutral(self, f, x),
         }
@@ -477,32 +492,30 @@ impl<'a> Lowerer<'a> {
 pub struct Extras {
     /// The AmbientOcclusion pin, when linked, as an `occlusion` surface field (see `crate::to_ir_with_occlusion`).
     pub occlusion: bool,
-    /// What the material writes into runtime virtual textures: each linked input of its Runtime Virtual Texture
-    /// Output as a surface field `rvt_<input>` (lower case: `rvt_basecolor`, `rvt_worldheight`, ...), at the
-    /// width of the sample output of that name (1 for Opacity), in Unreal's terms (world space, centimetres).
-    pub virtual_texture_output: bool,
 }
 
 /// `material` of `doc` lowered for `options`, on a thread with `STACK_BYTES` of stack (the caller's thread when
 /// none can be made): lowering recurses along the graph.
 pub fn lower(doc: &Document, material: &Material, options: &IrOptions) -> Result<MaterialIr, Error> {
-    lower_with(doc, material, options, Extras::default())
+    lower_with(doc, material, options, Extras::default(), None)
 }
 
 /// [`lower`], with the AmbientOcclusion pin, when linked, as an `occlusion` surface field (see
 /// `crate::to_ir_with_occlusion`).
 pub fn lower_with_occlusion(doc: &Document, material: &Material, options: &IrOptions) -> Result<MaterialIr, Error> {
-    lower_with(doc, material, options, Extras { occlusion: true, ..Extras::default() })
+    lower_with(doc, material, options, Extras { occlusion: true }, None)
 }
 
-/// [`lower`] with `extras`.
+/// [`lower`] with `extras` and, for a writer, the functions of the virtual textures `writer` draws it into
+/// (`MaterialIr::functions`).
 pub fn lower_with(
     doc: &Document,
     material: &Material,
     options: &IrOptions,
     extras: Extras,
+    writer: Option<&virtual_texture::WriterContext>,
 ) -> Result<MaterialIr, Error> {
-    lower_with_layers(doc, material, options, extras, None)
+    lower_with_layers(doc, material, options, extras, None, writer)
 }
 
 /// [`lower_with`], reading the landscape's paint layers from `layers`' images when given (see
@@ -513,15 +526,16 @@ pub fn lower_with_layers(
     options: &IrOptions,
     extras: Extras,
     layers: Option<&landscape::LandscapeLayers>,
+    writer: Option<&virtual_texture::WriterContext>,
 ) -> Result<MaterialIr, Error> {
     std::thread::scope(|threads| {
         let builder = std::thread::Builder::new().name("shadewire-unreal".to_string()).stack_size(STACK_BYTES);
-        match builder.spawn_scoped(threads, || lower_here(doc, material, options, extras, layers)) {
+        match builder.spawn_scoped(threads, || lower_here(doc, material, options, extras, layers, writer)) {
             Ok(handle) => match handle.join() {
                 Ok(result) => result,
                 Err(panic) => std::panic::resume_unwind(panic),
             },
-            Err(_) => lower_here(doc, material, options, extras, layers),
+            Err(_) => lower_here(doc, material, options, extras, layers, writer),
         }
     })
 }
@@ -532,6 +546,7 @@ fn lower_here(
     options: &IrOptions,
     extras: Extras,
     layers: Option<&landscape::LandscapeLayers>,
+    writer: Option<&virtual_texture::WriterContext>,
 ) -> Result<MaterialIr, Error> {
     let (base, params, mut warnings) = params::resolve(doc, material)?;
     let synthetic = Synthetic::new();
@@ -540,6 +555,18 @@ fn lower_here(
     l.landscape_layers = layers.cloned();
     let (dag, mut lowered) = surface::finish(l, base, extras)?;
     warnings.append(&mut lowered);
+    let functions = match writer {
+        Some(writer) => {
+            let (functions, lowered) = virtual_texture::writer_functions(doc, material, options, layers, writer)?;
+            for warning in lowered {
+                if !warnings.contains(&warning) {
+                    warnings.push(warning);
+                }
+            }
+            functions
+        }
+        None => Vec::new(),
+    };
     let source = SourceInfo { source: "unreal".to_string(), mtlx_version: doc.producer.clone() };
-    Ok(MaterialIr { dag, source, warnings, functions: Vec::new() })
+    Ok(MaterialIr { dag, source, warnings, functions })
 }
