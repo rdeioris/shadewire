@@ -552,6 +552,40 @@ shadewire_status shadewire_compile(const struct shadewire_ir *ir,
                                    struct shadewire_compiled **out,
                                    struct shadewire_error **error);
 
+// `shadewire_compile` of the material `ir` with `function_count` functions (`functions`, IR handles from
+// `shadewire_mtlx_function_ir`) compiled into its code, so the host can define a stub as a call of the function of
+// its nodedef (`shadewire_fn_<name>`) in the same module. Each function's resources are its own, bound after the
+// material's (and the functions' before it); `shadewire_compiled_function_reflection_json` reads its reflection.
+// Fails when `ir` is a function, a handle in `functions` is not one, two functions have one name, or a function's
+// signature differs from the stub of its nodedef the material calls; MDL takes no functions. `functions` may be
+// NULL when `function_count` is 0.
+//
+// # Safety
+// As `shadewire_compile`; `functions` must be NULL or hold `function_count` live handles.
+shadewire_status shadewire_compile_with_functions(const struct shadewire_ir *ir,
+                                                  const struct shadewire_ir *const *functions,
+                                                  size_t function_count,
+                                                  struct shadewire_target target,
+                                                  const struct shadewire_compile_options *options,
+                                                  struct shadewire_compiled **out,
+                                                  struct shadewire_error **error);
+
+// The number of functions compiled into `c`'s code (`shadewire_compile_with_functions`); 0 when `c` is NULL.
+//
+// # Safety
+// `c` must be NULL or a live handle.
+size_t shadewire_compiled_function_count(const struct shadewire_compiled *c);
+
+// The reflection of function `index` of `c`, in the order given to `shadewire_compile_with_functions`, as
+// pretty-printed JSON valid until `c` is freed; see `shadewire_compiled_code` for `len`. NULL (and 0) when `c` is
+// NULL or `index` out of range.
+//
+// # Safety
+// As `shadewire_compiled_code`.
+const char *shadewire_compiled_function_reflection_json(const struct shadewire_compiled *c,
+                                                        size_t index,
+                                                        size_t *len);
+
 // The language of the code: "wgsl", "glsl" (GLSL ES too), "hlsl", "msl" or "mdl"; static. NULL when `c` is NULL.
 //
 // # Safety
@@ -593,8 +627,8 @@ const char *shadewire_compiled_reflection_json(const struct shadewire_compiled *
 const char *shadewire_compiled_ir_dump(const struct shadewire_compiled *c,
                                        size_t *len);
 
-// The name of the struct `shadewire_eval_surface` returns (for example "StandardSurface"), valid until `c` is freed;
-// NULL when `c` is NULL.
+// The name of the struct `shadewire_eval_surface` returns (for example "StandardSurface"), or a function's result
+// struct (`<node>_out`), valid until `c` is freed; NULL when `c` is NULL.
 //
 // # Safety
 // `c` must be NULL or a live handle.
@@ -759,6 +793,22 @@ shadewire_status shadewire_mtlx_to_ir(const char *text,
                                       const struct shadewire_mtlx_options *options,
                                       struct shadewire_ir **out,
                                       struct shadewire_error **error);
+
+// Lowers the implementation of nodedef `nodedef` (NUL-terminated, required: a `<nodegraph nodedef=...>` in `text`,
+// its includes or the standard library) to the IR as a function, written to `out`: model "function", the nodedef's
+// inputs its parameters and its outputs the fields, compiled to `shadewire_fn_<node>` (alone by
+// `shadewire_compile`, beside a material by `shadewire_compile_with_functions`). `text`, `len`, `location` and
+// `options` as `shadewire_mtlx_to_ir`. `*out` is written only on success.
+//
+// # Safety
+// As `shadewire_mtlx_to_ir`, `nodedef` in place of `material`.
+shadewire_status shadewire_mtlx_function_ir(const char *text,
+                                            size_t len,
+                                            const char *location,
+                                            const char *nodedef,
+                                            const struct shadewire_mtlx_options *options,
+                                            struct shadewire_ir **out,
+                                            struct shadewire_error **error);
 
 // The IR with Shadewire's optimizer run over it (constants folded, identities removed, equal nodes shared, closures
 // that constant weights turn off pruned, unused nodes dropped), as a new handle written to `out`; `ir` is unchanged.
@@ -954,6 +1004,18 @@ shadewire_status shadewire_mtlx_material_names(const char *text,
                                                const struct shadewire_mtlx_options *options,
                                                struct shadewire_strings **out,
                                                struct shadewire_error **error);
+
+// The nodedefs a MaterialX document (its includes too) implements with nodegraphs, in document order, written to
+// `out`: what `shadewire_mtlx_function_ir` compiles. Arguments as `shadewire_mtlx_material_names`.
+//
+// # Safety
+// As `shadewire_mtlx_to_ir`.
+shadewire_status shadewire_mtlx_implemented_nodedefs(const char *text,
+                                                     size_t len,
+                                                     const char *location,
+                                                     const struct shadewire_mtlx_options *options,
+                                                     struct shadewire_strings **out,
+                                                     struct shadewire_error **error);
 
 // The number of strings; 0 when `s` is NULL.
 //

@@ -1,5 +1,7 @@
 """The WGSL back end (the Rust crate `shadewire_wgsl`)."""
 
+from typing import Optional, Sequence
+
 from . import Compiled, Ir
 
 def compile(
@@ -10,4 +12,5 @@ def compile(
     flip_v: bool = True,
     optimize: bool = True,
     implicit_derivatives: bool = True,
+    functions: Optional[Sequence[Ir]] = None,
 ) -> Compiled: ...

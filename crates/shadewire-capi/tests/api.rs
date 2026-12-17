@@ -695,3 +695,94 @@ fn a_materialx_ir_has_no_warnings_and_a_null_ir_is_an_invalid_argument() {
     assert_eq!(unsafe { shadewire_error_get_kind(error) }, shadewire_error_kind::SHADEWIRE_ERROR_INVALID_ARGUMENT);
     unsafe { shadewire_error_free(error) };
 }
+
+const PROBE_DEF: &str = r#"<nodedef name="ND_probe" node="probe">
+    <input name="position" type="vector3" value="0, 0, 0" />
+    <output name="height" type="float" default="0.5" />
+  </nodedef>"#;
+
+#[test]
+fn a_function_compiles_beside_the_material_calling_its_stub() {
+    let writer = format!(
+        r#"<materialx version="1.39">{PROBE_DEF}
+  <nodegraph name="NG_probe" nodedef="ND_probe">
+    <separate3 name="split" type="multioutput"><input name="in" type="vector3" interfacename="position" /></separate3>
+    <output name="height" type="float" nodename="split" output="outz" />
+  </nodegraph>
+</materialx>"#
+    );
+    let reader = format!(
+        r#"<materialx version="1.39">{PROBE_DEF}
+  <position name="p" type="vector3" />
+  <probe name="pr" type="float"><input name="position" type="vector3" nodename="p" /></probe>
+  <surface_unlit name="s" type="surfaceshader"><input name="emission" type="float" nodename="pr" /></surface_unlit>
+  <surfacematerial name="m" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s" /></surfacematerial>
+</materialx>"#
+    );
+    let (mut names, mut error) = (null_mut(), null_mut());
+    let status = unsafe {
+        shadewire_mtlx_implemented_nodedefs(
+            writer.as_ptr().cast(),
+            writer.len(),
+            null(),
+            null(),
+            &mut names,
+            &mut error,
+        )
+    };
+    assert_eq!(status, shadewire_status::SHADEWIRE_OK);
+    assert_eq!(unsafe { shadewire_strings_count(names) }, 1);
+    assert_eq!(text(unsafe { shadewire_strings_get(names, 0) }), "ND_probe");
+    unsafe { shadewire_strings_free(names) };
+
+    let nodedef = CString::new("ND_probe").unwrap();
+    let mut function = null_mut();
+    let status = unsafe {
+        shadewire_mtlx_function_ir(
+            writer.as_ptr().cast(),
+            writer.len(),
+            null(),
+            nodedef.as_ptr(),
+            null(),
+            &mut function,
+            &mut error,
+        )
+    };
+    assert_eq!(status, shadewire_status::SHADEWIRE_OK);
+    assert_eq!(text(unsafe { shadewire_ir_model(function) }), "function");
+    let alone = compile(function, null());
+    assert_eq!(text(unsafe { shadewire_compiled_model_struct(alone) }), "probe_out");
+    assert!(unsafe { shadewire_compiled_opacity_code(alone, null_mut()) }.is_null());
+    unsafe { shadewire_compiled_free(alone) };
+
+    let mut options = std::mem::MaybeUninit::uninit();
+    unsafe { shadewire_mtlx_options_default(options.as_mut_ptr()) };
+    let mut options = unsafe { options.assume_init() };
+    options.stubs = true;
+    let material = to_ir_with(&reader, &options);
+    let functions = [function.cast_const()];
+    let mut compiled = null_mut();
+    let status = unsafe {
+        shadewire_compile_with_functions(material, functions.as_ptr(), 1, WGSL, null(), &mut compiled, &mut error)
+    };
+    assert_eq!(status, shadewire_status::SHADEWIRE_OK);
+    let code = text(unsafe { shadewire_compiled_code(compiled, null_mut()) });
+    assert!(code.contains("fn shadewire_fn_probe(position: vec3<f32>) -> probe_out {"), "{code}");
+    assert!(code.contains("shadewire_stub_probe("), "{code}");
+    assert_eq!(unsafe { shadewire_compiled_function_count(compiled) }, 1);
+    let json: serde_json::Value =
+        serde_json::from_str(&text(unsafe { shadewire_compiled_function_reflection_json(compiled, 0, null_mut()) }))
+            .unwrap();
+    assert_eq!(json["function"]["function"], "shadewire_fn_probe");
+    assert!(unsafe { shadewire_compiled_function_reflection_json(compiled, 1, null_mut()) }.is_null());
+    unsafe { shadewire_compiled_free(compiled) };
+
+    // A function is not a material to compile functions beside.
+    let status = unsafe {
+        shadewire_compile_with_functions(function, functions.as_ptr(), 1, WGSL, null(), &mut compiled, &mut error)
+    };
+    assert_eq!(status, shadewire_status::SHADEWIRE_ERROR);
+    unsafe { shadewire_error_free(error) };
+    unsafe { shadewire_ir_free(material) };
+    unsafe { shadewire_ir_free(function) };
+}

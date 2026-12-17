@@ -22,6 +22,20 @@ def to_ir(
 def material_names(
     text: str, location: Optional[str] = None, resolver: Optional[Resolver] = None
 ) -> List[str]: ...
+# The implementation of nodedef `nodedef` (a `<nodegraph nodedef=...>`) as an IR whose model is "function": the
+# nodedef's inputs its parameters, its outputs the fields; a back end compiles it to `shadewire_fn_<node>`.
+def function_ir(
+    text: str,
+    nodedef: str,
+    location: Optional[str] = None,
+    working_colorspace: Optional[str] = None,
+    resolver: Optional[Resolver] = None,
+    stubs: Union[bool, Sequence[str]] = False,
+) -> Ir: ...
+# The nodedefs the document (its includes too) implements with nodegraphs, in document order.
+def implemented_nodedefs(
+    text: str, location: Optional[str] = None, resolver: Optional[Resolver] = None
+) -> List[str]: ...
 def list_dependencies(text: str, location: Optional[str] = None) -> Dict[str, List[str]]: ...
 # The IR (unoptimized, as `to_ir` returns it) as a MaterialX document: `(text, warnings)`. `name` names the
 # `surfacematerial`; `inline` writes library nodes as their expansions.

@@ -83,7 +83,8 @@ pub use builder::{
     shadewire_value_kind,
 };
 pub use compiled::{
-    shadewire_compile, shadewire_compiled, shadewire_compiled_code, shadewire_compiled_free,
+    shadewire_compile, shadewire_compile_with_functions, shadewire_compiled, shadewire_compiled_code,
+    shadewire_compiled_free, shadewire_compiled_function_count, shadewire_compiled_function_reflection_json,
     shadewire_compiled_ir_dump, shadewire_compiled_language, shadewire_compiled_model_struct,
     shadewire_compiled_opacity_code, shadewire_compiled_reflection_json,
 };
@@ -104,7 +105,7 @@ pub use error_kind::shadewire_error_kind;
 pub use ir::{
     SHADEWIRE_IR_FORMAT_VERSION, shadewire_ir, shadewire_ir_dump, shadewire_ir_free, shadewire_ir_json,
     shadewire_ir_model, shadewire_ir_optimize, shadewire_ir_source, shadewire_ir_source_version,
-    shadewire_ir_structure_hash, shadewire_ir_warnings, shadewire_mtlx_to_ir,
+    shadewire_ir_structure_hash, shadewire_ir_warnings, shadewire_mtlx_function_ir, shadewire_mtlx_to_ir,
 };
 pub use mdl::{shadewire_mdl_material_names, shadewire_mdl_to_ir};
 pub use mdl_modules::{
@@ -112,8 +113,8 @@ pub use mdl_modules::{
     shadewire_mdl_modules_to_ir,
 };
 pub use names::{
-    shadewire_mtlx_material_names, shadewire_strings, shadewire_strings_count, shadewire_strings_free,
-    shadewire_strings_get,
+    shadewire_mtlx_implemented_nodedefs, shadewire_mtlx_material_names, shadewire_strings, shadewire_strings_count,
+    shadewire_strings_free, shadewire_strings_get,
 };
 pub use options::{
     shadewire_compile_options, shadewire_compile_options_default, shadewire_ir_options, shadewire_ir_options_default,

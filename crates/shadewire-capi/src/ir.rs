@@ -100,6 +100,43 @@ pub unsafe extern "C" fn shadewire_mtlx_to_ir(
     }
 }
 
+/// Lowers the implementation of nodedef `nodedef` (NUL-terminated, required: a `<nodegraph nodedef=...>` in `text`,
+/// its includes or the standard library) to the IR as a function, written to `out`: model "function", the nodedef's
+/// inputs its parameters and its outputs the fields, compiled to `shadewire_fn_<node>` (alone by
+/// `shadewire_compile`, beside a material by `shadewire_compile_with_functions`). `text`, `len`, `location` and
+/// `options` as `shadewire_mtlx_to_ir`. `*out` is written only on success.
+///
+/// # Safety
+/// As `shadewire_mtlx_to_ir`, `nodedef` in place of `material`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shadewire_mtlx_function_ir(
+    text: *const c_char,
+    len: usize,
+    location: *const c_char,
+    nodedef: *const c_char,
+    options: *const shadewire_mtlx_options,
+    out: *mut *mut shadewire_ir,
+    error: *mut *mut shadewire_error,
+) -> shadewire_status {
+    unsafe {
+        guarded(
+            error,
+            AssertUnwindSafe(|| {
+                if out.is_null() {
+                    return Err(CapiError::Argument("out is NULL".to_string()));
+                }
+                let text = text_arg(text, len)?;
+                let location = opt_cstr(location)?;
+                let nodedef = opt_cstr(nodedef)?.ok_or_else(|| CapiError::Argument("nodedef is NULL".to_string()))?;
+                let (options, resolver) = read_mtlx(options)?;
+                let ir = shadewire_mtlx::function_ir(text, location, nodedef, &options, &resolver)?;
+                *out = Box::into_raw(Box::new(shadewire_ir::new(ir)));
+                Ok(())
+            }),
+        )
+    }
+}
+
 /// The IR with Shadewire's optimizer run over it (constants folded, identities removed, equal nodes shared, closures
 /// that constant weights turn off pruned, unused nodes dropped), as a new handle written to `out`; `ir` is unchanged.
 ///

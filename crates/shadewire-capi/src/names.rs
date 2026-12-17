@@ -55,6 +55,38 @@ pub unsafe extern "C" fn shadewire_mtlx_material_names(
     }
 }
 
+/// The nodedefs a MaterialX document (its includes too) implements with nodegraphs, in document order, written to
+/// `out`: what `shadewire_mtlx_function_ir` compiles. Arguments as `shadewire_mtlx_material_names`.
+///
+/// # Safety
+/// As `shadewire_mtlx_to_ir`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shadewire_mtlx_implemented_nodedefs(
+    text: *const c_char,
+    len: usize,
+    location: *const c_char,
+    options: *const shadewire_mtlx_options,
+    out: *mut *mut shadewire_strings,
+    error: *mut *mut shadewire_error,
+) -> shadewire_status {
+    unsafe {
+        guarded(
+            error,
+            AssertUnwindSafe(|| {
+                if out.is_null() {
+                    return Err(CapiError::Argument("out is NULL".to_string()));
+                }
+                let text = text_arg(text, len)?;
+                let location = opt_cstr(location)?;
+                let (_, resolver) = read_mtlx(options)?;
+                let names = shadewire_mtlx::implemented_nodedefs(text, location, &resolver)?;
+                *out = Box::into_raw(Box::new(shadewire_strings::new(names)));
+                Ok(())
+            }),
+        )
+    }
+}
+
 /// The number of strings; 0 when `s` is NULL.
 ///
 /// # Safety

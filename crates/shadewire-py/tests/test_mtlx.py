@@ -149,3 +149,31 @@ def test_stubs_are_refused_unless_asked_for():
         compiled = shadewire.wgsl.compile(mtlx.to_ir(STUB, stubs=stubs))
         assert compiled.reflection["stubs"][0]["function"] == "shadewire_stub_probe"
         assert "shadewire_stub_probe(" in compiled.code
+
+
+PROBE_IMPLEMENTATION = """<materialx version="1.39">
+  <nodedef name="ND_probe" node="probe">
+    <input name="position" type="vector3" />
+    <output name="color" type="color3" default="0.25, 0.5, 0.75" />
+  </nodedef>
+  <nodegraph name="NG_probe" nodedef="ND_probe">
+    <convert name="c" type="color3"><input name="in" type="vector3" interfacename="position" /></convert>
+    <output name="color" type="color3" nodename="c" />
+  </nodegraph>
+</materialx>"""
+
+
+def test_a_function_compiles_beside_the_material_calling_its_stub():
+    assert mtlx.implemented_nodedefs(PROBE_IMPLEMENTATION) == ["ND_probe"]
+    function = mtlx.function_ir(PROBE_IMPLEMENTATION, "ND_probe")
+    assert function.model == "function"
+    alone = shadewire.wgsl.compile(function)
+    assert alone.model_struct == "probe_out"
+    assert alone.opacity_code is None
+    assert alone.reflection["function"]["function"] == "shadewire_fn_probe"
+    compiled = shadewire.wgsl.compile(mtlx.to_ir(STUB, stubs=True), functions=[function])
+    assert "fn shadewire_fn_probe(position: vec3<f32>) -> probe_out {" in compiled.code
+    assert "shadewire_stub_probe(" in compiled.code
+    assert [f["function"]["function"] for f in compiled.functions] == ["shadewire_fn_probe"]
+    with pytest.raises(shadewire.ShadewireError, match="no nodedef ND_other"):
+        mtlx.function_ir(PROBE_IMPLEMENTATION, "ND_other")

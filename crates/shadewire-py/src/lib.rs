@@ -16,7 +16,7 @@ use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use shadewire::shader::CompileOptions;
-use shadewire::{Dag, SourceInfo, model_struct_name};
+use shadewire::{Dag, SourceInfo};
 use shadewire_mtlx::{Resolved, Resolver};
 use shadewire_nodes::{IrOptions, Stubs};
 
@@ -153,6 +153,46 @@ fn to_ir(
         .detach(|| shadewire_mtlx::to_ir(&text, location.as_deref(), material.as_deref(), &options, &resolver))
         .map_err(error)?;
     Ok(PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings })
+}
+
+/// The implementation of nodedef `nodedef` (a `<nodegraph nodedef=...>` in `text`, its includes or the standard
+/// library) as an IR whose model is `function`: the nodedef's inputs its parameters, its outputs the fields. A back
+/// end compiles it to `shadewire_fn_<node>` (alone, or beside a material with `functions=`). The other arguments
+/// as `to_ir`'s.
+#[pyfunction]
+#[pyo3(signature = (text, nodedef, location=None, working_colorspace=None, resolver=None, stubs=StubsArg::Flag(false)))]
+fn function_ir(
+    py: Python<'_>,
+    text: String,
+    nodedef: String,
+    location: Option<String>,
+    working_colorspace: Option<String>,
+    resolver: Option<Py<PyAny>>,
+    stubs: StubsArg,
+) -> PyResult<PyIr> {
+    let mut options = IrOptions { stubs: stubs.into(), ..IrOptions::default() };
+    if let Some(colorspace) = working_colorspace {
+        options.working_colorspace = colorspace;
+    }
+    let resolver = self::resolver(resolver);
+    let ir = py
+        .detach(|| shadewire_mtlx::function_ir(&text, location.as_deref(), &nodedef, &options, &resolver))
+        .map_err(error)?;
+    Ok(PyIr { dag: ir.dag, source: ir.source, warnings: ir.warnings })
+}
+
+/// The nodedefs a MaterialX document (its includes too) implements with nodegraphs, in document order: what
+/// `function_ir` compiles. `location` and `resolver` as `to_ir`'s.
+#[pyfunction]
+#[pyo3(signature = (text, location=None, resolver=None))]
+fn implemented_nodedefs(
+    py: Python<'_>,
+    text: String,
+    location: Option<String>,
+    resolver: Option<Py<PyAny>>,
+) -> PyResult<Vec<String>> {
+    let resolver = self::resolver(resolver);
+    py.detach(|| shadewire_mtlx::implemented_nodedefs(&text, location.as_deref(), &resolver)).map_err(error)
 }
 
 /// `to_ir`'s `stubs`: a flag, or the node names accepted.
@@ -389,6 +429,7 @@ fn compile_mdl(py: Python<'_>, ir: &PyIr, name: &str, optimize: bool) -> PyResul
         code: compiled.code,
         opacity_code: compiled.opacity_code,
         reflection: compiled.reflection,
+        functions: compiled.functions,
         dag: compiled.dag,
         source: ir.source.clone(),
         warnings: ir.warnings.clone(),
@@ -406,6 +447,7 @@ struct PyCompiled {
     code: String,
     opacity_code: Option<String>,
     reflection: shadewire::Reflection,
+    functions: Vec<shadewire::Reflection>,
     dag: Dag,
     source: SourceInfo,
     warnings: Vec<String>,
@@ -439,10 +481,17 @@ impl PyCompiled {
         to_python(py, &json(&self.reflection)?)
     }
 
-    /// The name of the struct `shadewire_eval_surface` returns (`Surface`, `StandardSurface`, ...).
+    /// The reflection of each function compiled beside the material (`functions=`), in the order given.
+    #[getter]
+    fn functions(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        self.functions.iter().map(|r| to_python(py, &json(r)?)).collect()
+    }
+
+    /// The name of the struct `shadewire_eval_surface` returns (`Surface`, `StandardSurface`, ...), or a function's
+    /// result struct (`<node>_out`).
     #[getter]
     fn model_struct(&self) -> String {
-        model_struct_name(&self.reflection.model)
+        self.reflection.contract.struct_name.clone()
     }
 
     /// The IR the code was printed from, with the warnings of the IR the compile started from.
@@ -477,20 +526,28 @@ fn options(
     }
 }
 
+/// The back ends' signature: a material (or a function) and the functions to compile beside it.
+type Backend<'a> = dyn FnOnce(&Dag, &[Dag], &SourceInfo, &CompileOptions) -> Result<shadewire::shader::Compiled, shadewire::Error>
+    + Send
+    + 'a;
+
 /// Runs a back end with the GIL released.
 fn run(
     py: Python<'_>,
     language: &'static str,
     ir: &PyIr,
+    functions: Option<Vec<PyRef<'_, PyIr>>>,
     options: CompileOptions,
-    backend: impl FnOnce(&Dag, &SourceInfo, &CompileOptions) -> Result<shadewire::shader::Compiled, shadewire::Error> + Send,
+    backend: Box<Backend<'_>>,
 ) -> PyResult<PyCompiled> {
-    let compiled = py.detach(|| backend(&ir.dag, &ir.source, &options)).map_err(error)?;
+    let functions: Vec<Dag> = functions.unwrap_or_default().iter().map(|f| f.dag.clone()).collect();
+    let compiled = py.detach(|| backend(&ir.dag, &functions, &ir.source, &options)).map_err(error)?;
     Ok(PyCompiled {
         language,
         code: compiled.code,
         opacity_code: compiled.opacity_code,
         reflection: compiled.reflection,
+        functions: compiled.functions,
         dag: compiled.dag,
         source: ir.source.clone(),
         warnings: ir.warnings.clone(),
@@ -501,8 +558,11 @@ fn run(
 /// `reserve_uniform_binding` keeps `first_binding` for the uniform block even without uniforms; `flip_v`
 /// flips V when sampling (images uploaded top row first); `optimize` runs the optimizer first;
 /// `implicit_derivatives` False makes the code run in a compute stage (level-0 samples, zero derivatives).
+/// `functions`, IRs of nodedefs' implementations (`shadewire.mtlx.function_ir`), are compiled into the material's
+/// code as `shadewire_fn_<node>`, so a host can define a stub as a call of its nodedef's; their reflections are
+/// `Compiled.functions`. An IR that is itself a function compiles alone.
 #[pyfunction]
-#[pyo3(name = "compile", signature = (ir, group=2, first_binding=0, reserve_uniform_binding=false, flip_v=true, optimize=true, implicit_derivatives=true))]
+#[pyo3(name = "compile", signature = (ir, group=2, first_binding=0, reserve_uniform_binding=false, flip_v=true, optimize=true, implicit_derivatives=true, functions=None))]
 #[allow(clippy::too_many_arguments)]
 fn compile_wgsl(
     py: Python<'_>,
@@ -513,9 +573,10 @@ fn compile_wgsl(
     flip_v: bool,
     optimize: bool,
     implicit_derivatives: bool,
+    functions: Option<Vec<PyRef<'_, PyIr>>>,
 ) -> PyResult<PyCompiled> {
     let options = options(group, first_binding, reserve_uniform_binding, flip_v, optimize, implicit_derivatives);
-    run(py, "wgsl", ir, options, shadewire_wgsl::compile)
+    run(py, "wgsl", ir, functions, options, Box::new(shadewire_wgsl::compile_with_functions))
 }
 
 /// The IR to a GLSL library: `version` is the `#version` (desktop 330 and 400 to 460, default 420; with `es`, 300
@@ -523,7 +584,7 @@ fn compile_wgsl(
 /// texture (a `sampler2D`) at unit `binding`, as reflected; before, bind them by name. The other options as
 /// `shadewire.wgsl.compile`.
 #[pyfunction]
-#[pyo3(name = "compile", signature = (ir, version=None, es=false, group=2, first_binding=0, reserve_uniform_binding=false, flip_v=true, optimize=true, implicit_derivatives=true))]
+#[pyo3(name = "compile", signature = (ir, version=None, es=false, group=2, first_binding=0, reserve_uniform_binding=false, flip_v=true, optimize=true, implicit_derivatives=true, functions=None))]
 #[allow(clippy::too_many_arguments)]
 fn compile_glsl(
     py: Python<'_>,
@@ -536,16 +597,20 @@ fn compile_glsl(
     flip_v: bool,
     optimize: bool,
     implicit_derivatives: bool,
+    functions: Option<Vec<PyRef<'_, PyIr>>>,
 ) -> PyResult<PyCompiled> {
     let version = shadewire_glsl::Version::new(es, version);
     let options = options(group, first_binding, reserve_uniform_binding, flip_v, optimize, implicit_derivatives);
-    run(py, "glsl", ir, options, |dag, source, options| shadewire_glsl::compile(dag, source, options, version))
+    let backend = move |dag: &Dag, functions: &[Dag], source: &SourceInfo, options: &CompileOptions| {
+        shadewire_glsl::compile_with_functions(dag, functions, source, options, version)
+    };
+    run(py, "glsl", ir, functions, options, Box::new(backend))
 }
 
 /// The IR to an HLSL library (shader model 5.1 and up): resources at `register(b|t|s{binding}, space{group})`, as
 /// reflected. The options as `shadewire.wgsl.compile`.
 #[pyfunction]
-#[pyo3(name = "compile", signature = (ir, group=2, first_binding=0, reserve_uniform_binding=false, flip_v=true, optimize=true, implicit_derivatives=true))]
+#[pyo3(name = "compile", signature = (ir, group=2, first_binding=0, reserve_uniform_binding=false, flip_v=true, optimize=true, implicit_derivatives=true, functions=None))]
 #[allow(clippy::too_many_arguments)]
 fn compile_hlsl(
     py: Python<'_>,
@@ -556,16 +621,17 @@ fn compile_hlsl(
     flip_v: bool,
     optimize: bool,
     implicit_derivatives: bool,
+    functions: Option<Vec<PyRef<'_, PyIr>>>,
 ) -> PyResult<PyCompiled> {
     let options = options(group, first_binding, reserve_uniform_binding, flip_v, optimize, implicit_derivatives);
-    run(py, "hlsl", ir, options, shadewire_hlsl::compile)
+    run(py, "hlsl", ir, functions, options, Box::new(shadewire_hlsl::compile_with_functions))
 }
 
 /// The IR to a Metal Shading Language library: the functions that read the material's resources take them as
 /// trailing parameters (the uniform block, then each texture and sampler). The options as
 /// `shadewire.wgsl.compile`.
 #[pyfunction]
-#[pyo3(name = "compile", signature = (ir, group=2, first_binding=0, reserve_uniform_binding=false, flip_v=true, optimize=true, implicit_derivatives=true))]
+#[pyo3(name = "compile", signature = (ir, group=2, first_binding=0, reserve_uniform_binding=false, flip_v=true, optimize=true, implicit_derivatives=true, functions=None))]
 #[allow(clippy::too_many_arguments)]
 fn compile_msl(
     py: Python<'_>,
@@ -576,9 +642,10 @@ fn compile_msl(
     flip_v: bool,
     optimize: bool,
     implicit_derivatives: bool,
+    functions: Option<Vec<PyRef<'_, PyIr>>>,
 ) -> PyResult<PyCompiled> {
     let options = options(group, first_binding, reserve_uniform_binding, flip_v, optimize, implicit_derivatives);
-    run(py, "msl", ir, options, shadewire_msl::compile)
+    run(py, "msl", ir, functions, options, Box::new(shadewire_msl::compile_with_functions))
 }
 
 // ---------------------------------------------------------------------------------------------------- the module
@@ -609,6 +676,8 @@ fn shadewire_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let mtlx = submodule(m, "mtlx")?;
     mtlx.add_function(wrap_pyfunction!(to_ir, &mtlx)?)?;
     mtlx.add_function(wrap_pyfunction!(material_names, &mtlx)?)?;
+    mtlx.add_function(wrap_pyfunction!(function_ir, &mtlx)?)?;
+    mtlx.add_function(wrap_pyfunction!(implemented_nodedefs, &mtlx)?)?;
     mtlx.add_function(wrap_pyfunction!(list_dependencies, &mtlx)?)?;
     mtlx.add_function(wrap_pyfunction!(from_ir, &mtlx)?)?;
 

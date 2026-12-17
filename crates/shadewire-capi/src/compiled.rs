@@ -6,7 +6,6 @@ use std::os::raw::c_char;
 use std::panic::AssertUnwindSafe;
 use std::sync::OnceLock;
 
-use shadewire::model_struct_name;
 use shadewire::shader::{CompileOptions, Compiled};
 use shadewire_mdl::MdlOptions;
 
@@ -27,34 +26,47 @@ pub struct shadewire_compiled {
     code: CString,
     opacity_code: Option<CString>,
     reflection_json: CString,
+    function_json: Vec<CString>,
     model_struct: CString,
     dump: OnceLock<CString>,
 }
 
+fn json(reflection: &shadewire::Reflection) -> Result<CString, CapiError> {
+    let text = serde_json::to_string_pretty(reflection)
+        .map_err(|e| CapiError::Internal(format!("reflection could not be serialised: {e}")))?;
+    Ok(c_string(text))
+}
+
 fn build(
     dag: &shadewire::Dag,
+    functions: &[shadewire::Dag],
     source: &shadewire::SourceInfo,
     options: &CompileOptions,
     target: Backend,
 ) -> Result<shadewire_compiled, CapiError> {
     let (compiled, language) = match target {
-        Backend::Wgsl => (shadewire_wgsl::compile(dag, source, options)?, c"wgsl"),
-        Backend::Glsl(version) => (shadewire_glsl::compile(dag, source, options, version)?, c"glsl"),
-        Backend::Hlsl => (shadewire_hlsl::compile(dag, source, options)?, c"hlsl"),
-        Backend::Msl => (shadewire_msl::compile(dag, source, options)?, c"msl"),
+        Backend::Wgsl => (shadewire_wgsl::compile_with_functions(dag, functions, source, options)?, c"wgsl"),
+        Backend::Glsl(version) => {
+            (shadewire_glsl::compile_with_functions(dag, functions, source, options, version)?, c"glsl")
+        }
+        Backend::Hlsl => (shadewire_hlsl::compile_with_functions(dag, functions, source, options)?, c"hlsl"),
+        Backend::Msl => (shadewire_msl::compile_with_functions(dag, functions, source, options)?, c"msl"),
+        Backend::Mdl if !functions.is_empty() => {
+            return Err(CapiError::Argument("an MDL module has no host to call functions".to_string()));
+        }
         Backend::Mdl => {
             let mdl = MdlOptions { optimize: options.optimize, ..MdlOptions::default() };
             (shadewire_mdl::compile(dag, source, &mdl)?, c"mdl")
         }
     };
-    let json = serde_json::to_string_pretty(&compiled.reflection)
-        .map_err(|e| CapiError::Internal(format!("reflection could not be serialised: {e}")))?;
+    let function_json = compiled.functions.iter().map(json).collect::<Result<_, _>>()?;
     Ok(shadewire_compiled {
         language,
         code: c_string(compiled.code.clone()),
         opacity_code: compiled.opacity_code.clone().map(c_string),
-        reflection_json: c_string(json),
-        model_struct: c_string(model_struct_name(&compiled.reflection.model)),
+        reflection_json: json(&compiled.reflection)?,
+        function_json,
+        model_struct: c_string(compiled.reflection.contract.struct_name.clone()),
         dump: OnceLock::new(),
         compiled,
     })
@@ -84,10 +96,87 @@ pub unsafe extern "C" fn shadewire_compile(
                 let ir = borrow_ir(ir)?;
                 let target = backend(target)?;
                 let options = read_compile(options)?;
-                *out = Box::into_raw(Box::new(build(&ir.dag, &ir.source, &options, target)?));
+                *out = Box::into_raw(Box::new(build(&ir.dag, &[], &ir.source, &options, target)?));
                 Ok(())
             }),
         )
+    }
+}
+
+/// `shadewire_compile` of the material `ir` with `function_count` functions (`functions`, IR handles from
+/// `shadewire_mtlx_function_ir`) compiled into its code, so the host can define a stub as a call of the function of
+/// its nodedef (`shadewire_fn_<name>`) in the same module. Each function's resources are its own, bound after the
+/// material's (and the functions' before it); `shadewire_compiled_function_reflection_json` reads its reflection.
+/// Fails when `ir` is a function, a handle in `functions` is not one, two functions have one name, or a function's
+/// signature differs from the stub of its nodedef the material calls; MDL takes no functions. `functions` may be
+/// NULL when `function_count` is 0.
+///
+/// # Safety
+/// As `shadewire_compile`; `functions` must be NULL or hold `function_count` live handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shadewire_compile_with_functions(
+    ir: *const shadewire_ir,
+    functions: *const *const shadewire_ir,
+    function_count: usize,
+    target: shadewire_target,
+    options: *const shadewire_compile_options,
+    out: *mut *mut shadewire_compiled,
+    error: *mut *mut shadewire_error,
+) -> shadewire_status {
+    unsafe {
+        guarded(
+            error,
+            AssertUnwindSafe(|| {
+                if out.is_null() {
+                    return Err(CapiError::Argument("out is NULL".to_string()));
+                }
+                let ir = borrow_ir(ir)?;
+                let handles: &[*const shadewire_ir] = match (functions.is_null(), function_count) {
+                    (_, 0) => &[],
+                    (true, n) => {
+                        return Err(CapiError::Argument(format!("functions is NULL but function_count is {n}")));
+                    }
+                    (false, n) => std::slice::from_raw_parts(functions, n),
+                };
+                let mut dags = Vec::with_capacity(handles.len());
+                for (i, handle) in handles.iter().enumerate() {
+                    let function =
+                        borrow_ir(*handle).map_err(|_| CapiError::Argument(format!("function {i} is NULL")))?;
+                    dags.push(function.dag.clone());
+                }
+                let target = backend(target)?;
+                let options = read_compile(options)?;
+                *out = Box::into_raw(Box::new(build(&ir.dag, &dags, &ir.source, &options, target)?));
+                Ok(())
+            }),
+        )
+    }
+}
+
+/// The number of functions compiled into `c`'s code (`shadewire_compile_with_functions`); 0 when `c` is NULL.
+///
+/// # Safety
+/// `c` must be NULL or a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shadewire_compiled_function_count(c: *const shadewire_compiled) -> usize {
+    unsafe { c.as_ref() }.map_or(0, |c| c.function_json.len())
+}
+
+/// The reflection of function `index` of `c`, in the order given to `shadewire_compile_with_functions`, as
+/// pretty-printed JSON valid until `c` is freed; see `shadewire_compiled_code` for `len`. NULL (and 0) when `c` is
+/// NULL or `index` out of range.
+///
+/// # Safety
+/// As `shadewire_compiled_code`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shadewire_compiled_function_reflection_json(
+    c: *const shadewire_compiled,
+    index: usize,
+    len: *mut usize,
+) -> *const c_char {
+    match unsafe { c.as_ref() }.and_then(|c| c.function_json.get(index)) {
+        Some(text) => unsafe { out_str(text, len) },
+        None => unsafe { null_str(len) },
     }
 }
 
@@ -158,8 +247,8 @@ pub unsafe extern "C" fn shadewire_compiled_ir_dump(c: *const shadewire_compiled
     }
 }
 
-/// The name of the struct `shadewire_eval_surface` returns (for example "StandardSurface"), valid until `c` is freed;
-/// NULL when `c` is NULL.
+/// The name of the struct `shadewire_eval_surface` returns (for example "StandardSurface"), or a function's result
+/// struct (`<node>_out`), valid until `c` is freed; NULL when `c` is NULL.
 ///
 /// # Safety
 /// `c` must be NULL or a live handle.
