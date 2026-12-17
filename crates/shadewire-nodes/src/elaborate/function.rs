@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use shadewire::{Dag, Error, Node as IrNode, NodeKind, SurfaceField};
+use shadewire::{Dag, Error, Location, Node as IrNode, NodeId, NodeKind, StubDecl, SurfaceField};
 
 use super::{Binding, Elaborator, STACK_BYTES, Scope};
 use crate::document::{Document, Site};
@@ -75,6 +75,55 @@ fn function_here(doc: &Document, lib: &Library, options: &IrOptions, nodedef: &s
     elaborator.check_node_limit()?;
     elaborator.dag.geomprop_defaults = elaborator.geomprop_defaults.drain().collect();
     Ok(elaborator.dag)
+}
+
+impl<'a> Elaborator<'a> {
+    /// Starts a function for a front end that lowers its own graph (on `Elaborator::standalone`): the dag becomes
+    /// `Dag::function(signature)`, with one `NodeKind::Param` node per input, returned in order, for the front end
+    /// to read its inputs from. Call it before adding any node; finish with [`Elaborator::finish_function`].
+    pub fn begin_function(&mut self, signature: StubDecl) -> Vec<NodeId> {
+        assert!(self.dag.nodes.is_empty(), "begin_function on a dag that has nodes");
+        let inputs = signature.inputs.clone();
+        let origin = signature.origin.clone();
+        self.dag = Dag::function(signature);
+        let params = inputs.iter().enumerate();
+        params
+            .map(|(i, (name, ty))| {
+                self.dag.add(IrNode { kind: NodeKind::Param(i), ty: *ty, origin: format!("{origin}/{name}") })
+            })
+            .collect()
+    }
+
+    /// The function [`Elaborator::begin_function`] started, its outputs `outputs` (one node per signature output, in
+    /// order, each of the output's type).
+    pub fn finish_function(mut self, outputs: &[NodeId]) -> Result<Dag, Error> {
+        let Some(signature) = self.dag.signature.clone() else {
+            let at = Location { file: None, line: 0, path: String::new(), source: None };
+            return Err(Error::BadValue { at, message: "finish_function needs begin_function".to_string() });
+        };
+        let at = Location { file: None, line: 0, path: signature.origin.clone(), source: None };
+        if outputs.len() != signature.outputs.len() {
+            let message =
+                format!("{} has {} outputs, not {}", signature.origin, signature.outputs.len(), outputs.len());
+            return Err(Error::BadValue { at, message });
+        }
+        let mut fields = Vec::with_capacity(outputs.len());
+        for ((name, ty, _), &node) in signature.outputs.iter().zip(outputs) {
+            let found = self.dag.node(node).ty;
+            if found != *ty {
+                return Err(Error::TypeMismatch {
+                    at: Location { path: format!("{}/{name}", signature.origin), ..at },
+                    expected: ty.mtlx_name().to_string(),
+                    found: found.mtlx_name().to_string(),
+                });
+            }
+            fields.push(SurfaceField { name: name.clone(), ty: *ty, node });
+        }
+        self.dag.surface.fields = fields;
+        self.check_node_limit()?;
+        self.dag.geomprop_defaults = self.geomprop_defaults.drain().collect();
+        Ok(self.dag)
+    }
 }
 
 /// The nodedefs `doc` implements with nodegraphs (`<nodegraph nodedef=...>`, or `<implementation>` naming a

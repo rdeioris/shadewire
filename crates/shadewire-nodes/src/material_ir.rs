@@ -11,6 +11,9 @@ pub struct MaterialIr {
     pub dag: Dag,
     pub source: SourceInfo,
     pub warnings: Vec<String>,
+    /// Nodedefs' implementations the front end made beside the material (each a `Dag::function`), for the
+    /// material's document to ship: the Unreal lowering's virtual texture writers. Empty for most front ends.
+    pub functions: Vec<Dag>,
 }
 
 /// A nodedef's implementation lowered to the IR as a function: its `dag` has the nodedef's signature
@@ -26,6 +29,6 @@ impl MaterialIr {
                 warnings.push(note.clone());
             }
         }
-        MaterialIr { dag, source, warnings }
+        MaterialIr { dag, source, warnings, functions: Vec::new() }
     }
 }

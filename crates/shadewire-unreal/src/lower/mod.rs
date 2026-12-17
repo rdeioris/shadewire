@@ -541,5 +541,5 @@ fn lower_here(
     let (dag, mut lowered) = surface::finish(l, base, extras)?;
     warnings.append(&mut lowered);
     let source = SourceInfo { source: "unreal".to_string(), mtlx_version: doc.producer.clone() };
-    Ok(MaterialIr { dag, source, warnings })
+    Ok(MaterialIr { dag, source, warnings, functions: Vec::new() })
 }

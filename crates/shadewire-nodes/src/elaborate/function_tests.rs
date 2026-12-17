@@ -76,7 +76,8 @@ fn an_implementation_is_a_function_of_its_nodedef() {
     assert_eq!(dag.surface.model, shadewire::FUNCTION_MODEL);
     let fields: Vec<&str> = dag.surface.fields.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(fields, ["color", "height"]);
-    let params: Vec<&NodeKind> = dag.nodes.iter().map(|n| &n.kind).filter(|k| matches!(k, NodeKind::Param(_))).collect();
+    let params: Vec<&NodeKind> =
+        dag.nodes.iter().map(|n| &n.kind).filter(|k| matches!(k, NodeKind::Param(_))).collect();
     assert_eq!(params, [&NodeKind::Param(0), &NodeKind::Param(1)]);
     assert_eq!(dag.textures.len(), 1);
     assert!(dag.nodes.iter().all(|n| !matches!(n.kind, NodeKind::Uniform { .. })), "{}", dag.dump());
@@ -125,4 +126,37 @@ fn a_nodedef_needs_a_nodegraph_and_outputs_of_its_types() {
         <nodegraph name="NG_c" nodedef="ND_c"><output name="out" type="BSDF"/></nodegraph>"#;
     let err = elaborate_function(&doc(closure), standard(), &IrOptions::default(), "ND_c").unwrap_err();
     assert!(at(err).contains("must be of a value type"));
+}
+
+#[test]
+fn a_front_end_builds_a_function_from_its_own_graph() {
+    use crate::{Arg, Elaborator, Synthetic};
+    let signature = shadewire::StubDecl {
+        name: "probe".into(),
+        inputs: vec![("position".into(), Type::Vector3)],
+        outputs: vec![("height".into(), Type::Float, Value::Float(0.0))],
+        origin: "ND_probe".into(),
+    };
+    let options = IrOptions::default();
+    let synthetic = Synthetic::new();
+    let mut e = Elaborator::standalone(&synthetic, &options);
+    let params = e.begin_function(signature.clone());
+    assert_eq!(params.len(), 1);
+    let z = e
+        .instantiate(
+            "extract",
+            Type::Float,
+            &[("in", Arg::Node(params[0])), ("index", Arg::Value(Value::Integer(2)))],
+            "z",
+        )
+        .unwrap();
+    let dag = e.finish_function(&[z]).unwrap();
+    assert_eq!(dag.signature, Some(signature.clone()));
+    assert_eq!(dag.surface.fields[0].name, "height");
+    assert_eq!(dag.node(params[0]).kind, NodeKind::Param(0));
+
+    // An output of the wrong type is refused.
+    let mut e = Elaborator::standalone(&synthetic, &options);
+    let params = e.begin_function(signature);
+    assert!(matches!(e.finish_function(&params), Err(Error::TypeMismatch { .. })));
 }

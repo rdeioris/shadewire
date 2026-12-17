@@ -162,6 +162,7 @@ pub unsafe extern "C" fn shadewire_ir_optimize(
                     dag,
                     source: ir.source.clone(),
                     warnings: ir.warnings.clone(),
+                    functions: ir.functions.iter().map(shadewire::optimize::optimize).collect(),
                 })));
                 Ok(())
             }),
