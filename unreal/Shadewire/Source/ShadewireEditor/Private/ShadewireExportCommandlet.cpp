@@ -1,10 +1,17 @@
 #include "ShadewireExportCommandlet.h"
 
 #include "ShadewireExport.h"
+#include "ShadewireJson.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
+#include "Components/PrimitiveComponent.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "LandscapeComponent.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(ShadewireExportCommandlet)
@@ -58,6 +65,156 @@ namespace
 		}
 		return Materials;
 	}
+
+	/** One document of a level export: a material, and what the primitives bound to it draw it into. */
+	struct FVariant
+	{
+		UMaterialInterface* Material = nullptr;
+		FShadewireVirtualTextureWriter Writer;
+		TArray<FString> Primitives;
+		FString Document;
+	};
+
+	/** The materials of a primitive: a landscape component's landscape material, any other's used materials. */
+	TArray<UMaterialInterface*> PrimitiveMaterials(UPrimitiveComponent* Primitive)
+	{
+		TArray<UMaterialInterface*> Materials;
+		if (const ULandscapeComponent* Landscape = Cast<ULandscapeComponent>(Primitive))
+		{
+			Materials.Add(Landscape->GetLandscapeMaterial());
+		}
+		else
+		{
+			Primitive->GetUsedMaterials(Materials);
+		}
+		Materials.RemoveAll([](const UMaterialInterface* Material) { return Material == nullptr; });
+		return Materials;
+	}
+
+	/**
+	 * `-level=`: every material of the level's primitives, written once per list of virtual textures its primitives
+	 * draw it into: `<Material>` for primitives that draw into none, `<Material>_vt<N>` for the N-th list, each with
+	 * the functions of its list. `bindings.json` lists each document's primitives: the binding is the link between
+	 * the virtual textures' writers and their documents.
+	 */
+	int32 ExportLevel(const FString& LevelPath, const FShadewireExportOptions& BaseOptions)
+	{
+		UWorld* World = LoadObject<UWorld>(nullptr, *LevelPath);
+		if (!World || !World->PersistentLevel)
+		{
+			UE_LOG(LogShadewire, Error, TEXT("No level at %s"), *LevelPath);
+			return 1;
+		}
+		TArray<FVariant> Variants;
+		for (AActor* Actor : World->PersistentLevel->Actors)
+		{
+			if (!Actor)
+			{
+				continue;
+			}
+			TInlineComponentArray<UPrimitiveComponent*> Primitives(Actor);
+			for (UPrimitiveComponent* Primitive : Primitives)
+			{
+				FString Warning;
+				const FShadewireVirtualTextureWriter Writer = ShadewireVirtualTextureWriter(Primitive, Warning);
+				if (!Warning.IsEmpty())
+				{
+					UE_LOG(LogShadewire, Warning, TEXT("%s"), *Warning);
+				}
+				for (UMaterialInterface* Material : PrimitiveMaterials(Primitive))
+				{
+					FVariant* Variant = Variants.FindByPredicate([&](const FVariant& V) { return V.Material == Material && V.Writer == Writer; });
+					if (!Variant)
+					{
+						Variant = &Variants.AddDefaulted_GetRef();
+						Variant->Material = Material;
+						Variant->Writer = Writer;
+					}
+					Variant->Primitives.AddUnique(Primitive->GetPathName());
+				}
+			}
+		}
+
+		int32 Failures = 0;
+		TMap<UMaterialInterface*, int32> Lists;
+		for (FVariant& Variant : Variants)
+		{
+			FShadewireExportOptions Options = BaseOptions;
+			Options.Writer = Variant.Writer;
+			Options.BaseName = Variant.Material->GetName();
+			if (Variant.Writer.Writes.Num() > 0)
+			{
+				Options.BaseName += FString::Printf(TEXT("_vt%d"), ++Lists.FindOrAdd(Variant.Material));
+			}
+			const FShadewireExportResult Result = ShadewireExport(Variant.Material, Options);
+			for (const FString& Warning : Result.Warnings)
+			{
+				UE_LOG(LogShadewire, Warning, TEXT("%s: %s"), *Options.BaseName, *Warning);
+			}
+			if (Result.bOk)
+			{
+				UE_LOG(LogShadewire, Display, TEXT("Wrote %s for %d primitives"), *Result.Path, Variant.Primitives.Num());
+				Variant.Document = FPaths::GetCleanFilename(Result.Path);
+			}
+			else
+			{
+				UE_LOG(LogShadewire, Error, TEXT("%s: %s"), *Options.BaseName, *Result.Error);
+				++Failures;
+			}
+		}
+
+		FShadewireJson Json;
+		Json.BeginObject();
+		Json.Key(TEXT("format"));
+		Json.String(TEXT("shadewire-unreal-bindings"));
+		Json.Key(TEXT("version"));
+		Json.Int(1);
+		Json.Key(TEXT("level"));
+		Json.String(World->GetPathName());
+		Json.Key(TEXT("documents"));
+		Json.BeginArray();
+		for (const FVariant& Variant : Variants)
+		{
+			if (Variant.Document.IsEmpty())
+			{
+				continue;
+			}
+			Json.BeginObject();
+			Json.Key(TEXT("document"));
+			Json.String(Variant.Document);
+			Json.Key(TEXT("material"));
+			Json.String(Variant.Material->GetPathName());
+			Json.Key(TEXT("virtual_textures"));
+			Json.BeginArray();
+			for (const FShadewireVirtualTextureWrite& Write : Variant.Writer.Writes)
+			{
+				Json.BeginObject();
+				Json.Key(TEXT("asset"));
+				Json.String(Write.Asset);
+				Json.Key(TEXT("material_type"));
+				Json.String(Write.MaterialType);
+				Json.EndObject();
+			}
+			Json.EndArray();
+			Json.Key(TEXT("primitives"));
+			Json.BeginArray();
+			for (const FString& Primitive : Variant.Primitives)
+			{
+				Json.String(Primitive);
+			}
+			Json.EndArray();
+			Json.EndObject();
+		}
+		Json.EndArray();
+		Json.EndObject();
+		const FString Bindings = BaseOptions.OutDir / TEXT("bindings.json");
+		if (!FFileHelper::SaveStringToFile(Json.Text(), *Bindings, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			UE_LOG(LogShadewire, Error, TEXT("Could not write %s"), *Bindings);
+			++Failures;
+		}
+		return Failures ? 1 : 0;
+	}
 }
 
 int32 UShadewireExportCommandlet::Main(const FString& CommandLine)
@@ -98,6 +255,11 @@ int32 UShadewireExportCommandlet::Main(const FString& CommandLine)
 	if (const FString* Layers = Params.Find(TEXT("layers")))
 	{
 		Options.LandscapeLayersDir = FPaths::ConvertRelativePathToFull(*Layers);
+	}
+
+	if (const FString* Level = Params.Find(TEXT("level")))
+	{
+		return ExportLevel(*Level, Options);
 	}
 
 	const TArray<UMaterialInterface*> Materials = FindMaterials(Params);

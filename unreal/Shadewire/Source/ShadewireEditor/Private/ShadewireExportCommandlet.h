@@ -1,8 +1,12 @@
 // Batch export from the command line:
 //   UnrealEditor-Cmd <project> -run=ShadewireExport (-materials=/Game/A.A,/Game/B.B | -folder=/Game/Dir)
 //       -out=<dir> [-format=json|mtlx|mdl] [-lobes] [-notextures]
+//   UnrealEditor-Cmd <project> -run=ShadewireExport -level=/Game/Maps/Map -out=<dir> [-format=mtlx] ...
 // Writes one file per material, named after it, with its textures under <dir>/textures. `-lobes` writes MaterialX
-// as a closure tree instead of `open_pbr_surface`; MDL is always one.
+// as a closure tree instead of `open_pbr_surface`; MDL is always one. `-level` writes the materials of a level's
+// primitives (its persistent level's actors), once per list of runtime virtual textures their primitives draw them
+// into (`<Material>_vt<N>`, with a function per texture; `<Material>` for primitives drawing into none), and
+// `bindings.json`, each document's primitives.
 
 #pragma once
 

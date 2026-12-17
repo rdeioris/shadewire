@@ -2,13 +2,19 @@
 
 #include "ShadewireGraphDump.h"
 
+#include "Components/PrimitiveComponent.h"
+#include "Components/RuntimeVirtualTextureComponent.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Interfaces/IPluginManager.h"
+#include "LandscapeComponent.h"
+#include "LandscapeProxy.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+#include "UObject/UObjectIterator.h"
+#include "VT/RuntimeVirtualTexture.h"
 
 #include "shadewire.h"
 
@@ -114,6 +120,55 @@ bool ShadewireLibraryReady(FString& OutWhy)
 	return true;
 }
 
+FShadewireVirtualTextureWriter ShadewireVirtualTextureWriter(const UPrimitiveComponent* Primitive, FString& OutWarning)
+{
+	FShadewireVirtualTextureWriter Writer;
+	UWorld* World = Primitive ? Primitive->GetWorld() : nullptr;
+	if (!World)
+	{
+		return Writer;
+	}
+	// The textures some volume of the world renders: a primitive's other textures are drawn nowhere.
+	TSet<const URuntimeVirtualTexture*> Rendered;
+	for (TObjectIterator<URuntimeVirtualTextureComponent> It; It; ++It)
+	{
+		if (It->GetWorld() == World && It->GetVirtualTexture())
+		{
+			Rendered.Add(It->GetVirtualTexture());
+		}
+	}
+	const UEnum* Types = StaticEnum<ERuntimeVirtualTextureMaterialType>();
+	for (const URuntimeVirtualTexture* Texture : Primitive->GetRuntimeVirtualTextures())
+	{
+		if (Texture && Rendered.Contains(Texture))
+		{
+			FShadewireVirtualTextureWrite Write;
+			Write.Asset = Texture->GetPathName();
+			Write.MaterialType = Types->GetNameStringByValue((int64)Texture->GetMaterialType());
+			Writer.Writes.AddUnique(Write);
+		}
+	}
+	Writer.Writes.Sort([](const FShadewireVirtualTextureWrite& A, const FShadewireVirtualTextureWrite& B) { return A.Asset < B.Asset; });
+	const ULandscapeComponent* Component = Cast<ULandscapeComponent>(Primitive);
+	const ALandscapeProxy* Proxy = Component ? Component->GetLandscapeProxy() : nullptr;
+	if (Proxy && Writer.Writes.Num() > 0)
+	{
+		const FTransform Transform = Proxy->GetActorTransform();
+		if (!Transform.GetRotation().IsIdentity(KINDA_SMALL_NUMBER))
+		{
+			OutWarning = FString::Printf(TEXT("%s is rotated: its virtual texture functions read texture coordinate 0 from the host"), *Proxy->GetName());
+		}
+		else
+		{
+			FShadewireLandscapeTransform Landscape;
+			Landscape.Location = Transform.GetLocation();
+			Landscape.QuadSize = FVector2D(Transform.GetScale3D().X, Transform.GetScale3D().Y);
+			Writer.Landscape = Landscape;
+		}
+	}
+	return Writer;
+}
+
 const TCHAR* ShadewireExtension(EShadewireFormat Format)
 {
 	switch (Format)
@@ -194,13 +249,48 @@ FShadewireExportResult ShadewireExport(UMaterialInterface* Material, const FShad
 	}
 	const FTCHARToUTF8 Landscape(*LandscapeText);
 	const FTCHARToUTF8 Folder(*LayersFolder);
-	// MaterialX also gets what a landscape writes into runtime virtual textures, as `rvt_<input>` outputs.
-	const uint32 Extras = Options.Format == EShadewireFormat::MaterialX ? SHADEWIRE_UNREAL_VIRTUAL_TEXTURE_OUTPUT : 0;
+
+	// MaterialX also ships what the primitives it is for draw into runtime virtual textures, one function per texture.
+	// Each string as NUL-terminated UTF-8; an inner array keeps its bytes where they are when the outer one grows.
+	TArray<TArray<ANSICHAR>> WriteText;
+	auto AddUtf8 = [&WriteText](const FString& Value)
+	{
+		const FTCHARToUTF8 Converted(*Value);
+		TArray<ANSICHAR>& Bytes = WriteText.AddDefaulted_GetRef();
+		Bytes.Append(reinterpret_cast<const ANSICHAR*>(Converted.Get()), Converted.Length());
+		Bytes.Add('\0');
+	};
+	TArray<shadewire_unreal_vt_write> Writes;
+	if (Options.Format == EShadewireFormat::MaterialX)
+	{
+		for (const FShadewireVirtualTextureWrite& Write : Options.Writer.Writes)
+		{
+			AddUtf8(Write.Asset);
+			AddUtf8(Write.MaterialType);
+		}
+		for (int32 i = 0; i + 1 < WriteText.Num(); i += 2)
+		{
+			Writes.Add({WriteText[i].GetData(), WriteText[i + 1].GetData()});
+		}
+	}
+	shadewire_unreal_landscape LandscapeTransform;
+	const bool bLandscapeTransform = Writes.Num() > 0 && Options.Writer.Landscape.IsSet();
+	if (bLandscapeTransform)
+	{
+		const FShadewireLandscapeTransform& Transform = Options.Writer.Landscape.GetValue();
+		LandscapeTransform.location[0] = Transform.Location.X;
+		LandscapeTransform.location[1] = Transform.Location.Y;
+		LandscapeTransform.location[2] = Transform.Location.Z;
+		LandscapeTransform.quad_size[0] = Transform.QuadSize.X;
+		LandscapeTransform.quad_size[1] = Transform.QuadSize.Y;
+	}
 
 	shadewire_ir* Ir = nullptr;
 	shadewire_error* Error = nullptr;
-	const shadewire_status Status = shadewire_unreal_to_ir_with(Text.Get(), Text.Length(), Name.Get(), &IrOptions, Extras,
-		LandscapeText.IsEmpty() ? nullptr : Landscape.Get(), Landscape.Length(), Folder.Get(), &Ir, &Error);
+	const shadewire_status Status = shadewire_unreal_to_ir_with(Text.Get(), Text.Length(), Name.Get(), &IrOptions, 0,
+		LandscapeText.IsEmpty() ? nullptr : Landscape.Get(), Landscape.Length(), Folder.Get(),
+		Writes.Num() ? Writes.GetData() : nullptr, (size_t)Writes.Num(), bLandscapeTransform ? &LandscapeTransform : nullptr,
+		&Ir, &Error);
 	if (Status != SHADEWIRE_OK)
 	{
 		Result.Error = TakeError(Error);
