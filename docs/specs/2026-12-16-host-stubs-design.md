@@ -158,8 +158,19 @@ different inputs or outputs, the host must refuse the link; `StubDecl` equality 
 
 ### The nodedef
 
-Asset `A` (object name sanitised to letters, digits and `_`) with material type `T` is the nodedef
-`ND_unreal_vt_<A>`, node `unreal_vt_<A>`:
+Asset `A` with material type `T` is the nodedef `ND_unreal_vt_<A>`, node `unreal_vt_<A>`. `A` is named
+after the asset's package path, so two assets of one name in different folders (each lowered with its own
+material, in its own document, where no lowering could see the clash) are different stubs:
+
+- the mount point `/Game/` is dropped; another mount (a plugin's content, `/MyPlugin/...`) is kept as the
+  first component;
+- the object name (after the `.`) follows, unless it repeats the package's last component;
+- the separators become `_`, then anything but letters, digits and `_` becomes `_`, runs of `_` collapse to
+  one, leading and trailing `_` are dropped, and an empty name is `unnamed`.
+
+`/Game/Env/RVT_Env.RVT_Env` is `Env_RVT_Env`, `/MyPlugin/RVT/RVT_Height.RVT_Height` is
+`MyPlugin_RVT_RVT_Height`. A bare name with no path (older graph dumps) is its object name, sanitised the same
+way. Readers and writers name it alike (`virtual_texture_name`).
 
 - input `position`: vector3, Unreal world space in centimetres. Meaning: "the virtual texture at this
   point's XY".
