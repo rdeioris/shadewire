@@ -5,7 +5,10 @@
 - **Unreal: runtime virtual textures as stubs and functions.** A Runtime Virtual Texture Sample of asset `A` is a
   call of the host stub `ND_unreal_vt_<A>`: input `position` (the sample's WorldPosition, else the shading point,
   in Unreal's centimetres), an output per channel the texture's material type stores, in lower case, defaulting to
-  0. A writer gets its implementations: `shadewire_unreal::to_ir_with` and `to_ir_with_layers` take
+  0. `<A>` is the asset's package path without the `/Game/` mount point (a plugin's mount kept), and its object name
+  unless that repeats the package's last component, separators made `_` (`/Game/Env/RVT_Env.RVT_Env` is
+  `ND_unreal_vt_Env_RVT_Env`), so two assets of one name in different folders do not share a stub; a bare name is
+  its object name (`virtual_texture_name`). A writer gets its implementations: `shadewire_unreal::to_ir_with` and `to_ir_with_layers` take
   `Option<&WriterContext>` (the `VirtualTextureWrite`s, asset and material type, the primitives draw the material
   into, and a `LandscapeTransform`), and `MaterialIr::functions` has one function per texture from the material's
   Runtime Virtual Texture Output at `position`, texture coordinate 0 placed by the landscape's transform,
