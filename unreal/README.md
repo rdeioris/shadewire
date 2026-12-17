@@ -33,6 +33,26 @@ landscape, its texture coordinate 0 placed by the landscape's transform). `bindi
 primitives: the binding links a texture's writers to their documents. Only the persistent level's actors are read
 (not World Partition's external actors), and Content Browser and USD exports write materials without functions.
 
+Unreal's USD export writes a landscape as one mesh with one baked material, which loses what a host needs: which
+component overrides its material, which components draw into which virtual textures, and the paint layers. With
+`-level=`, `-landscape=<actor label or name>` writes that landscape actor as a USD layer instead
+(`UShadewireLandscapeLibrary::ExportLandscapeUsd`, also callable from Python and Blueprints):
+
+```bash
+UnrealEditor-Cmd MyProject.uproject -run=ShadewireExport -level=/Game/Maps/Map -landscape=Landscape -usd=C:/Export/Assets/Landscape.usdc
+```
+
+`-usd=<file>` is the layer (`.usda` or `.usdc`; without it, `<out>/<label>.usdc`), `-lod=<n>` the landscape LOD
+(0, every vertex, by default). The layer is Z up, 0.01 metres per unit, in the coordinates Unreal's USD level export
+gives the rest of the level, so it can replace that export's landscape prim (reference it in place of a level
+exported without the landscape actor). Its default prim, named after the actor, holds one `Mesh` per component:
+Unreal's vertices and quad split, normals, `primvars:st` (landscape coordinates, texture coordinate 0) and
+`primvars:landscape_layer_<name>` per paint layer the component has (vertex weights 0 to 1; a layer it does not
+paint reads 0). Faces touching a vertex the visibility layer hides are left out. Each mesh is bound to its
+component's material (its override, else the landscape's) lowered with that component's virtual texture writes:
+`<Document>.mtlx` and `<Document>.usdc` beside the layer, as the USD export writes materials, the textures under
+`Textures/`, `<Document>` named as `-level=` names it (`<Material>` or `<Material>_vt<N>`), one per material and list.
+
 ## USD export
 
 With the plugin enabled, Unreal's own USD level export (File > Export All / Export Selected to `.usd`, or a Python
