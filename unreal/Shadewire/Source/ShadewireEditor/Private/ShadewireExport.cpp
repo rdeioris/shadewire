@@ -169,6 +169,23 @@ FShadewireVirtualTextureWriter ShadewireVirtualTextureWriter(const UPrimitiveCom
 	return Writer;
 }
 
+FString FShadewireDocumentNames::Name(const UMaterialInterface* Material, const FShadewireVirtualTextureWriter& Writer)
+{
+	if (const FEntry* Entry = Entries.FindByPredicate([&](const FEntry& E) { return E.Material == Material && E.Writer == Writer; }))
+	{
+		return Entry->Name;
+	}
+	FEntry& Entry = Entries.AddDefaulted_GetRef();
+	Entry.Material = Material;
+	Entry.Writer = Writer;
+	Entry.Name = Material->GetName();
+	if (Writer.Writes.Num() > 0)
+	{
+		Entry.Name += FString::Printf(TEXT("_vt%d"), ++Lists.FindOrAdd(Material));
+	}
+	return Entry.Name;
+}
+
 const TCHAR* ShadewireExtension(EShadewireFormat Format)
 {
 	switch (Format)

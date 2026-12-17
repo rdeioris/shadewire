@@ -48,6 +48,27 @@ struct FShadewireVirtualTextureWriter
 	}
 };
 
+/**
+ * Names the documents of an export that writes materials per writer: `<Material>` for a material written without
+ * virtual texture functions, `<Material>_vt<N>` for the N-th distinct writer of the material asked for. Asking again
+ * for a material and writer gives the same name.
+ */
+class FShadewireDocumentNames
+{
+public:
+	FString Name(const UMaterialInterface* Material, const FShadewireVirtualTextureWriter& Writer);
+
+private:
+	struct FEntry
+	{
+		const UMaterialInterface* Material = nullptr;
+		FShadewireVirtualTextureWriter Writer;
+		FString Name;
+	};
+	TArray<FEntry> Entries;
+	TMap<const UMaterialInterface*, int32> Lists;
+};
+
 enum class EShadewireFormat : uint8
 {
 	/** The `shadewire-unreal-graph` document itself. */

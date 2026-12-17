@@ -11,6 +11,18 @@
 
 #include "ShadewireMaterialExporterUsd.generated.h"
 
+struct FShadewireVirtualTextureWriter;
+class UMaterialInterface;
+
+/**
+ * Writes `Material` as the USD layer at `FilePath`, as the level export's materials are: the MaterialX document of
+ * the same name beside it (lowered for `Writer`), its textures in `TexturesDir`, and the layer's default prim a
+ * Material that references the document's material and keeps Unreal's own surface output. `bAssetInfo` adds
+ * Unreal's asset info to the prim.
+ */
+bool ShadewireExportMaterialUsd(UMaterialInterface& Material, const FShadewireVirtualTextureWriter& Writer, const FString& FilePath,
+	const FString& TexturesDir, bool bAssetInfo, FString& OutError);
+
 UCLASS()
 class UShadewireMaterialExporterUsd : public UExporter
 {
