@@ -236,6 +236,40 @@ A host that implements `unreal_vt_<A>`:
   its primitives. A primitive drawing into no virtual texture gets the material without implementations.
 - Nothing is added to the USD stage: the material bindings are the link.
 
+## 5. A landscape as USD, one mesh per component
+
+Unreal's USD exporter writes a landscape as one mesh with one baked UsdPreviewSurface: its components, the
+materials they override and their paint layers are gone, so a host cannot tell which document writes where,
+nor answer the documents' `landscape_layer_<name>` geomprops. The plugin writes it instead:
+
+```cpp
+UFUNCTION(BlueprintCallable, Category = "Shadewire")
+static bool ExportLandscapeUsd(ALandscapeProxy* Landscape, const FString& FilePath, int32 Lod = 0);
+```
+
+`FilePath` is a USD layer (`.usda` or `.usdc`), Z up, metres per unit 0.01, in the coordinates Unreal's USD
+exporter gives the rest of the level (its `UnrealToUsd` conversion), so the layer can stand in for the
+exporter's own landscape prim. It holds:
+
+- `/<Landscape>`: an Xform, the default prim, without a transform (points are in stage space).
+- `/<Landscape>/<Component>`: one Mesh per landscape component, from its height data at `Lod` (0: every
+  vertex): its vertices on the component's grid, two triangles per quad split as Unreal splits them,
+  normals, `primvars:st` (landscape coordinates, as texture coordinate 0 reads them) and, for each paint
+  layer the component has, `primvars:landscape_layer_<name>` (float, vertex interpolation, the layer's
+  weight 0–1, named as the lowering names the geomprop). A layer the component has not painted is not
+  written (the geomprop reads 0). Faces whose vertices the visibility layer hides are left out.
+- The component's material, its override if it has one, else the landscape's, lowered with the
+  component's virtual texture writes and the landscape's transform (section 3, Writers), written as the
+  USD material exporter writes a material: `<Document>.mtlx` and `<Document>.usdc` beside the layer, the
+  textures in a `Textures` folder, the Material bound to the component's mesh. `<Document>` is named as the
+  level export names it (`<Material>` for no writes, `<Material>_vt<N>` per distinct write list), so
+  components with the same material and list share one document.
+
+The commandlet gets `-landscape=<actor>` with `-level=` to call it for one landscape actor of the level.
+
+What a static mesh writes is still not in a USD export: the USD material exporter sees materials, not the
+primitives they are drawn by.
+
 ## Tests
 
 - MaterialX: a nodedef without implementation is refused by default and is a `Stub` node under
@@ -252,3 +286,6 @@ A host that implements `unreal_vt_<A>`:
 - Unreal writers: a landscape material writing two virtual textures (colour and height types) gives two
   functions with the stored channels; texture coordinate 0 inside is a function of `position`; the written
   MaterialX validates with MaterialX's own validator and round-trips.
+- Landscape USD (in the editor, by hand): a small landscape with two paint layers and one component
+  overriding its material exports one mesh per component, each with the painted layers' primvars, bound to
+  two documents; the layer opens in usdview over the level export without seams or offsets.
