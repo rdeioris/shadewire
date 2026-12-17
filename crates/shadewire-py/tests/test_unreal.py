@@ -79,7 +79,7 @@ def test_a_virtual_texture_writer_carries_its_functions():
     }
     text = json.dumps(graph)
     assert unreal.to_ir(text).functions == []
-    ir = unreal.to_ir(text, writes=[("/Game/RVT/RVT_Env.RVT_Env", "BaseColor_Normal_Roughness")],
+    ir = unreal.to_ir(text, writes=[("/Game/RVT_Env.RVT_Env", "BaseColor_Normal_Roughness")],
                       landscape=((0.0, 0.0, 0.0), (100.0, 100.0)))
     [function] = ir.functions
     assert function.model == "function"

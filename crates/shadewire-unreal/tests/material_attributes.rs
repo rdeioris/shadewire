@@ -253,7 +253,7 @@ fn a_runtime_virtual_texture_is_one_stub_call_read_at_the_width_of_each_output()
         vec![("basecolor".to_string(), shadewire::Type::Color3), ("roughness".to_string(), shadewire::Type::Float)]
     );
     assert_eq!(attributes.dag.stubs.len(), 1);
-    assert_eq!(attributes.dag.stubs[0].name, "unreal_vt_RVT_Environment");
+    assert_eq!(attributes.dag.stubs[0].name, "unreal_vt_RVT_RVT_Environment");
     let (defaults, _) = shadewire::stub::stubs_as_defaults(&attributes.dag);
     assert_same_evaluation(&defaults, &direct.dag, "a runtime virtual texture's outputs at their defaults");
 }

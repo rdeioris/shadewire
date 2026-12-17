@@ -810,7 +810,7 @@ fn an_unreal_writer_carries_its_virtual_texture_functions() {
         "parents": [], "functions": [], "textures": []
     })
     .to_string();
-    let asset = CString::new("/Game/RVT/RVT_Env.RVT_Env").unwrap();
+    let asset = CString::new("/Game/RVT_Env.RVT_Env").unwrap();
     let material_type = CString::new("BaseColor_Normal_Roughness").unwrap();
     let writes = [shadewire_unreal_vt_write { asset: asset.as_ptr(), material_type: material_type.as_ptr() }];
     let landscape = shadewire_unreal_landscape { location: [0.0; 3], quad_size: [100.0, 100.0] };

@@ -45,8 +45,12 @@ for warning in &ir.warnings {
   conversion. Metalness-To-DiffuseAlbedo-F0, Haziness-To-Secondary-Roughness and Transmittance-To-MFP compute what
   Unreal's shaders compute; glints, specular and subsurface profiles and thin-film interference are dropped with a
   warning.
-- **Runtime virtual textures** are a convention on host stubs and functions. Asset `RVT_Env` of material type `T` is
-  the nodedef `ND_unreal_vt_RVT_Env` (node `unreal_vt_RVT_Env`): input `position` (Unreal's world, centimetres), an
+- **Runtime virtual textures** are a convention on host stubs and functions. Asset `/Game/Env/RVT_Env.RVT_Env` of
+  material type `T` is the nodedef `ND_unreal_vt_Env_RVT_Env` (node `unreal_vt_Env_RVT_Env`), named by
+  `virtual_texture_name` after its package path, so assets of one name in different folders are different stubs:
+  the `/Game/` mount point is dropped (a plugin's mount stays, as the first component), the object name follows
+  unless it repeats the package's last component, separators and anything but letters, digits and `_` become `_`,
+  runs of `_` one; a bare name without a path is its object name. Input `position` (Unreal's world, centimetres), an
   output per channel `T` stores, in lower case (`basecolor` color3, `specular`, `roughness`, `normal` vector3,
   `worldheight` in centimetres, `mask`, `displacement`, `mask4` vector4), defaulting to 0. A sample is one call of
   that stub at its `WorldPosition` (the shading point when unlinked); a material that both writes and samples reads

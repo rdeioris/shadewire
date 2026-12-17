@@ -104,12 +104,34 @@ fn channel_type(channel: &str) -> Type {
     }
 }
 
-/// The asset's name as a stub names it: the object name (after the last `/` or `.`) with anything but letters,
-/// digits and `_` made `_`, runs of `_` made one and a trailing one dropped (a stub name has neither).
+/// The asset as a stub names it, so two assets of one name in different folders do not share a stub. An object path
+/// (`/Game/Env/RVT_Height.RVT_Height`) gives its package path without the `/Game/` mount point (a plugin's mount
+/// stays, as the first component: `/MyPlugin/RVT/RVT_Height.RVT_Height` is `MyPlugin_RVT_RVT_Height`), followed by
+/// the object name unless it repeats the package's last component, the separators made `_`: `Env_RVT_Height`. A
+/// bare name, without `/`, is its object name (after the last `.`). Then anything but letters, digits and `_` is
+/// made `_`, runs of `_` made one and leading and trailing ones dropped (a stub name has neither), and an empty name
+/// is `unnamed`.
 pub fn virtual_texture_name(asset: &str) -> String {
-    let object = asset.rsplit(['/', '.']).next().unwrap_or(asset);
-    let mut name = String::with_capacity(object.len());
-    for c in object.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }) {
+    let path = match asset.contains('/') {
+        false => asset.rsplit('.').next().unwrap_or(asset).to_string(),
+        true => {
+            let last = asset.rsplit('/').next().unwrap_or("");
+            let (package, object) = match last.split_once('.') {
+                Some((_, object)) => (&asset[..asset.len() - object.len() - 1], Some(object)),
+                None => (asset, None),
+            };
+            let mut parts: Vec<&str> = package.split('/').filter(|p| !p.is_empty()).collect();
+            if parts.first() == Some(&"Game") {
+                parts.remove(0);
+            }
+            if let Some(object) = object.filter(|o| parts.last() != Some(o)) {
+                parts.push(object);
+            }
+            parts.join("_")
+        }
+    };
+    let mut name = String::with_capacity(path.len());
+    for c in path.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }) {
         if !(c == '_' && name.ends_with('_')) {
             name.push(c);
         }

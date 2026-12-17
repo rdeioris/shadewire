@@ -129,10 +129,26 @@ fn calls(dag: &Dag) -> Vec<(String, String, Vec<shadewire::NodeId>)> {
 
 #[test]
 fn names_and_nodedefs_follow_the_asset_and_its_material_type() {
-    assert_eq!(virtual_texture_name("/Game/RVT/RVT_Env.RVT_Env"), "RVT_Env");
+    // An object path: the package path below /Game/, the object name when it differs from the package's.
+    assert_eq!(virtual_texture_name("/Game/RVT_Env.RVT_Env"), "RVT_Env");
+    assert_eq!(virtual_texture_name("/Game/Env/RVT/RVT_Height.RVT_Height"), "Env_RVT_RVT_Height");
+    assert_eq!(virtual_texture_name("/Game/Env/RVT_Height.Other"), "Env_RVT_Height_Other");
+    assert_eq!(virtual_texture_name("/Game/Env/RVT_Height"), "Env_RVT_Height");
+    // A plugin's mount point stays, as the first component.
+    assert_eq!(virtual_texture_name("/MyPlugin/Tools/RVT_Height.RVT_Height"), "MyPlugin_Tools_RVT_Height");
+    // Two assets of one name in different folders are two stubs.
+    assert_ne!(
+        virtual_texture_name("/Game/A/Textures/RVT_Height.RVT_Height"),
+        virtual_texture_name("/Game/B/Tools/RVT/RVT_Height.RVT_Height")
+    );
+    assert_eq!(virtual_texture_name("/Game/A/Textures/RVT_Height.RVT_Height"), "A_Textures_RVT_Height");
+    assert_eq!(virtual_texture_name("/Game/My RVT--2/RVT.RVT"), "My_RVT_2_RVT");
+    // A bare name is its object name.
+    assert_eq!(virtual_texture_name("RVT_Env"), "RVT_Env");
+    assert_eq!(virtual_texture_name("Package.RVT_Env"), "RVT_Env");
     assert_eq!(virtual_texture_name("My RVT--2_"), "My_RVT_2");
     assert_eq!(virtual_texture_name("..."), "unnamed");
-    let stub = virtual_texture_stub("/Game/RVT/RVT_Env.RVT_Env", Some("BaseColor_Normal_Specular"));
+    let stub = virtual_texture_stub("/Game/RVT_Env.RVT_Env", Some("BaseColor_Normal_Specular"));
     assert_eq!(stub.name, "unreal_vt_RVT_Env");
     assert_eq!(stub.origin, "ND_unreal_vt_RVT_Env");
     assert_eq!(stub.inputs, [("position".to_string(), Type::Vector3)]);
@@ -150,7 +166,7 @@ fn names_and_nodedefs_follow_the_asset_and_its_material_type() {
 
 #[test]
 fn a_sample_is_one_call_with_the_stored_channels() {
-    let env = "/Game/RVT/RVT_Env.RVT_Env";
+    let env = "/Game/RVT_Env.RVT_Env";
     let doc = document(
         vec![sample("Env", env, "BaseColor_Normal_Specular", None)],
         &[
@@ -189,7 +205,7 @@ fn a_sample_is_one_call_with_the_stored_channels() {
 
 #[test]
 fn a_linked_world_position_is_the_argument() {
-    let height = "/Game/RVT/RVT_Height.RVT_Height";
+    let height = "/Game/RVT_Height.RVT_Height";
     let doc = document(
         vec![
             expression("Position", "WorldPosition", json!({}), Vec::new()),
@@ -214,7 +230,7 @@ fn a_linked_world_position_is_the_argument() {
 
 #[test]
 fn one_asset_sampled_with_two_material_types_is_an_error() {
-    let env = "/Game/RVT/RVT_Env.RVT_Env";
+    let env = "/Game/RVT_Env.RVT_Env";
     let doc = document(
         vec![sample("A", env, "BaseColor", None), sample("B", env, "WorldHeight", None)],
         &[("BaseColor", "A", 0, Some(RGB)), ("Roughness", "B", 4, None)],
@@ -256,13 +272,10 @@ fn landscape_context() -> WriterContext {
     WriterContext {
         writes: vec![
             VirtualTextureWrite {
-                asset: "/Game/RVT/RVT_Env.RVT_Env".into(),
+                asset: "/Game/RVT_Env.RVT_Env".into(),
                 material_type: "BaseColor_Normal_Specular".into(),
             },
-            VirtualTextureWrite {
-                asset: "/Game/RVT/RVT_Height.RVT_Height".into(),
-                material_type: "WorldHeight".into(),
-            },
+            VirtualTextureWrite { asset: "/Game/RVT_Height.RVT_Height".into(), material_type: "WorldHeight".into() },
         ],
         landscape: Some(LandscapeTransform { location: [-1000.0, 500.0, 20.0], quad_size: [200.0, 100.0] }),
     }
@@ -343,6 +356,15 @@ fn writes_are_checked_and_a_material_without_an_output_writes_nothing() {
         .push(VirtualTextureWrite { asset: "RVT_Env".into(), material_type: "BaseColor_Normal_Specular".into() });
     let ir = to_ir_with(&landscape_writer(), None, &options, Extras::default(), Some(&context)).unwrap();
     assert_eq!(ir.functions.len(), 2, "a texture written twice is one function");
+    // One of the same name in another folder is another texture.
+    let mut other = context.clone();
+    other.writes.push(VirtualTextureWrite {
+        asset: "/Game/Other/RVT_Env.RVT_Env".into(),
+        material_type: "BaseColor_Normal_Specular".into(),
+    });
+    let ir = to_ir_with(&landscape_writer(), None, &options, Extras::default(), Some(&other)).unwrap();
+    let names: Vec<&str> = ir.functions.iter().map(|f| f.signature.as_ref().unwrap().name.as_str()).collect();
+    assert_eq!(names, ["unreal_vt_RVT_Env", "unreal_vt_RVT_Height", "unreal_vt_Other_RVT_Env"]);
     context.writes.push(VirtualTextureWrite { asset: "RVT_Env".into(), material_type: "WorldHeight".into() });
     let error = to_ir_with(&landscape_writer(), None, &options, Extras::default(), Some(&context)).unwrap_err();
     assert!(error.to_string().contains("two material types"), "{error}");
