@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Unreal: runtime virtual textures as stubs and functions.** A Runtime Virtual Texture Sample of asset `A` is a
+  call of the host stub `ND_unreal_vt_<A>`: input `position` (the sample's WorldPosition, else the shading point,
+  in Unreal's centimetres), an output per channel the texture's material type stores, in lower case, defaulting to
+  0. A writer gets its implementations: `shadewire_unreal::to_ir_with` and `to_ir_with_layers` take
+  `Option<&WriterContext>` (the `VirtualTextureWrite`s, asset and material type, the primitives draw the material
+  into, and a `LandscapeTransform`), and `MaterialIr::functions` has one function per texture from the material's
+  Runtime Virtual Texture Output at `position`, texture coordinate 0 placed by the landscape's transform,
+  `worldheight` `position.z` when unwritten, the normal a host read. `shadewire_mtlx::from_ir_with_functions`
+  writes a material and its functions as one document; C's `shadewire_unreal_to_ir_with` takes
+  `shadewire_unreal_vt_write`s and a `shadewire_unreal_landscape`, `shadewire_ir_function_count` and
+  `shadewire_ir_function` read the functions and `shadewire_ir_to_mtlx` writes them; Python's `unreal.to_ir` takes
+  `writes=` and `landscape=` and `Ir.functions` lists them. The Unreal plugin's commandlet exports a level with
+  `-level=`: each material once per list of virtual textures its primitives draw it into (`<Material>_vt<N>`), with
+  `bindings.json`. Removed, with no replacement: the `unreal_rvt_<channel>_<asset>` geomprops
+  (`virtual_texture_geomprop`, `parse_virtual_texture_geomprop`, `VIRTUAL_TEXTURE_PREFIX`), the `rvt_*` surface
+  fields, `Extras::virtual_texture_output` and C's `SHADEWIRE_UNREAL_VIRTUAL_TEXTURE_OUTPUT`.
 - **Functions.** A nodedef's nodegraph implementation compiles as a function a host can call from the stub's body:
   `shadewire_mtlx::function_ir` (C's `shadewire_mtlx_function_ir`, Python's `shadewire.mtlx.function_ir`) lowers
   `<nodegraph nodedef=...>` to a `FunctionIr` of model `function`, its signature the stub's `StubDecl` in

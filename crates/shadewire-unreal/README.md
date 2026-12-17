@@ -45,5 +45,18 @@ for warning in &ir.warnings {
   conversion. Metalness-To-DiffuseAlbedo-F0, Haziness-To-Secondary-Roughness and Transmittance-To-MFP compute what
   Unreal's shaders compute; glints, specular and subsurface profiles and thin-film interference are dropped with a
   warning.
+- **Runtime virtual textures** are a convention on host stubs and functions. Asset `RVT_Env` of material type `T` is
+  the nodedef `ND_unreal_vt_RVT_Env` (node `unreal_vt_RVT_Env`): input `position` (Unreal's world, centimetres), an
+  output per channel `T` stores, in lower case (`basecolor` color3, `specular`, `roughness`, `normal` vector3,
+  `worldheight` in centimetres, `mask`, `displacement`, `mask4` vector4), defaulting to 0. A sample is one call of
+  that stub at its `WorldPosition` (the shading point when unlinked); a material that both writes and samples reads
+  back what it writes. A writer is not a property of the material but of the primitives that draw it into virtual
+  textures: `to_ir_with(..., Some(&WriterContext { writes, landscape }))` adds one function per texture to
+  `MaterialIr::functions`, implementing the nodedef from the material's Runtime Virtual Texture Output at
+  `position`: world position reads are `position`, a channel the output leaves unlinked is 0 (`worldheight`
+  `position.z`), and with a `LandscapeTransform` texture coordinate 0 is `(position.xy - location.xy) / quad_size`,
+  so layer images and tiled textures need no host coordinates. The normal stays a host read: the host supplies the
+  writer surface's normal at the call. `shadewire_mtlx::from_ir_with_functions` writes the material and its functions
+  as one document.
 - **Engine-only expressions** (Custom HLSL, scene textures, depths) and anything not mapped yet are a warning and a
   neutral value: `Custom "MaterialExpressionCustom_0": Custom HLSL replaced by 0`.

@@ -21,10 +21,17 @@ writes MaterialX as a closure tree instead of `open_pbr_surface`; `-notextures` 
 A landscape material reads its paint layers' weights as the geomprops `landscape_layer_<name>`, which the renderer
 answers. `-layers=<folder>` names a layer export instead (the folder `ExportLandscapeLayers` writes, with its
 `landscape.json`): its images are copied beside the document into `<Material>_layers`, and the weights read them at
-texture coordinate 0, the landscape's own coordinates, so the MaterialX file stands alone. MaterialX also gets what
-a material writes into runtime virtual textures, each linked input of its Runtime Virtual Texture Output as a
-nodegraph output `rvt_<input>` (`rvt_basecolor`, `rvt_worldheight`, ...): what a renderer answers other materials'
-virtual texture samples with.
+texture coordinate 0, the landscape's own coordinates, so the MaterialX file stands alone.
+
+A runtime virtual texture sample is a call of the host stub `ND_unreal_vt_<texture>` (see `shadewire-unreal`'s
+README). What a primitive draws into virtual textures depends on the primitive (Draw in Virtual Textures), not on
+the material, so `-level=/Game/Maps/Map` exports a level's materials once per list of virtual textures their
+primitives draw them into, counting only textures a Runtime Virtual Texture Volume of the level renders:
+`<Material>.mtlx` for primitives that draw into none, `<Material>_vt<N>.mtlx` for the N-th list, each with one
+function per texture implementing its nodedef from the material's Runtime Virtual Texture Output (and, for a
+landscape, its texture coordinate 0 placed by the landscape's transform). `bindings.json` lists each document's
+primitives: the binding links a texture's writers to their documents. Only the persistent level's actors are read
+(not World Partition's external actors), and Content Browser and USD exports write materials without functions.
 
 ## USD export
 

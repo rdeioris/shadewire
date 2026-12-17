@@ -493,6 +493,15 @@ implementation is lowered with its authored values as constants, not uniforms; t
 function back as the nodedef and its `<nodegraph nodedef=...>`. MDL and Godot, which have no host to call, refuse a
 function.
 
+**Unreal's runtime virtual textures** use both. A sample of texture `RVT_Env` is a call of the stub
+`unreal_vt_RVT_Env(position)` (Unreal's world, centimetres), an output per channel its material type stores. The
+Unreal front end, told which textures a writer's primitives draw it into (`shadewire_unreal::WriterContext`; C's
+`shadewire_unreal_to_ir_with`, Python's `writes=`), adds one function per texture to the material
+(`MaterialIr::functions`), which the MaterialX writer puts in the material's document. A host implementing
+`unreal_vt_RVT_Env` finds the documents implementing `ND_unreal_vt_RVT_Env` and the geometry bound to them; at a
+call it sets `position`'s z to the writer surface's height at that XY and the normal it supplies to the surface's,
+and calls `shadewire_fn_unreal_vt_RVT_Env`; without an implementation, or off the writers, it returns the defaults.
+
 **Coverage, for hashed transparency.** A surface that transmits light does not hide what is behind it, but dithered
 coverage can only draw it or not. `shadewire_eval_coverage()` is the opacity less what the dielectric base lets
 through:
