@@ -20,7 +20,7 @@ pub enum Binding {
 
 /// A string or filename value and the colorspace it was authored in, so a
 /// file passed through a graph interface keeps the caller's colorspace.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextValue {
     pub text: String,
     pub colorspace: Option<String>,

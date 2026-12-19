@@ -33,7 +33,8 @@ pub struct IrOptions {
 }
 
 /// What MaterialX elaboration does with a node whose nodedef has no implementation (`IrOptions::stubs`).
-/// Lowerings that create stubs on purpose create them whatever this says.
+/// Lowerings that create stubs on purpose create them whatever this says, and a nodedef with an `<implementation>`
+/// carrying `sourcecode` (for a host's target) is a stub call whatever this says.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Stubs {
     /// The node is an error ("no implementation for ND_..."), so a typo in a node name never becomes a host call.

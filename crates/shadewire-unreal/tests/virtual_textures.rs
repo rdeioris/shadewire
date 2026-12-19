@@ -116,7 +116,7 @@ fn calls(dag: &Dag) -> Vec<(String, String, Vec<shadewire::NodeId>)> {
         .nodes
         .iter()
         .filter_map(|n| match &n.kind {
-            NodeKind::Stub { stub, args, output } => {
+            NodeKind::Stub { stub, args, output, .. } => {
                 let decl = &dag.stubs[*stub];
                 Some((decl.name.clone(), decl.outputs[*output].0.clone(), args.clone()))
             }

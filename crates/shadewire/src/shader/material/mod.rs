@@ -94,7 +94,15 @@ pub fn host_functions(reflection: &Reflection) -> Vec<Function> {
         .into_iter()
         .map(|f| Function {
             name: f.name,
-            params: f.params.into_iter().map(|p| (p.name, Ty::of(p.ty))).collect(),
+            params: f
+                .params
+                .into_iter()
+                .map(|p| (p.name, Ty::of(p.ty)))
+                .chain(f.textures.into_iter().flat_map(|t| {
+                    let sampler = format!("{t}_sampler");
+                    [(t, Ty::Texture2d), (sampler, Ty::Sampler)]
+                }))
+                .collect(),
             ret: match f.returns {
                 HostReturn::Value(ty) => Ty::of(ty),
                 HostReturn::Struct { name, .. } => Ty::Struct(name),
@@ -105,16 +113,19 @@ pub fn host_functions(reflection: &Reflection) -> Vec<Function> {
 }
 
 /// The result struct of each stub reflection lists whose function `keep` accepts: `<name>_out`, a member per
-/// output.
+/// output (then per output derivative, for a stub with derivatives), as the contract lists them.
 pub fn stub_structs(reflection: &Reflection, keep: impl Fn(&str) -> bool) -> Vec<Item> {
     reflection
         .stubs
         .iter()
         .filter(|s| keep(&s.function))
         .map(|s| {
+            let HostReturn::Struct { name, fields } = contract::stub_function(s).returns else {
+                unreachable!("a stub returns a struct")
+            };
             Item::Struct(Struct {
-                name: s.struct_name.clone(),
-                members: s.outputs.iter().map(|o| (ident(&o.name), Ty::of(o.ty))).collect(),
+                name,
+                members: fields.into_iter().map(|f| (f.name, Ty::of(f.ty))).collect(),
                 layout: None,
             })
         })

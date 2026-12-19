@@ -105,6 +105,7 @@ pub fn stub_decl() -> StubDecl {
             ("uv".into(), Type::Vector2, Value::Vector2([0.25, 0.5])),
         ],
         origin: "ND_unreal_vt_env".into(),
+        ..StubDecl::default()
     }
 }
 
@@ -122,13 +123,13 @@ pub fn stub_calls() -> Dag {
     });
     let p = add(&mut dag, NodeKind::Context(ContextRead::Position(Space::World)), Type::Vector3);
     let k = add(&mut dag, NodeKind::Uniform { name: "k".into(), value: Value::Float(2.0) }, Type::Float);
-    let call = |output| NodeKind::Stub { stub: vt, args: vec![p, k], output };
+    let call = |output| NodeKind::Stub { stub: vt, args: vec![p, k], output, textures: Vec::new() };
     let color = add(&mut dag, call(0), Type::Color3);
     let rough = add(&mut dag, call(1), Type::Float);
     let uv = add(&mut dag, call(2), Type::Vector2);
     let sample = add(&mut dag, NodeKind::Sample { texture, uv, default: Value::Float(0.0), grad: None }, Type::Float);
     let p2 = add(&mut dag, NodeKind::Op { op: Op::Add, args: vec![p, p] }, Type::Vector3);
-    let opacity = add(&mut dag, NodeKind::Stub { stub: vt, args: vec![p2, k], output: 1 }, Type::Float);
+    let opacity = add(&mut dag, NodeKind::Stub { stub: vt, args: vec![p2, k], output: 1, textures: Vec::new() }, Type::Float);
     for (name, ty, node) in [
         ("base_color", Type::Color3, color),
         ("specular_roughness", Type::Float, rough),

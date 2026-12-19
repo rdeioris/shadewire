@@ -55,9 +55,12 @@ fn remap_kind(kind: &NodeKind, map: &[Option<NodeId>]) -> NodeKind {
             grad: grad.map(|[dx, dy]| [get(&dx), get(&dy)]),
         },
         NodeKind::Lookup { table, index } => NodeKind::Lookup { table: *table, index: get(index) },
-        NodeKind::Stub { stub, args, output } => {
-            NodeKind::Stub { stub: *stub, args: args.iter().map(get).collect(), output: *output }
-        }
+        NodeKind::Stub { stub, args, output, textures } => NodeKind::Stub {
+            stub: *stub,
+            args: args.iter().map(get).collect(),
+            output: *output,
+            textures: textures.clone(),
+        },
         other @ (NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_) | NodeKind::Param(_)) => {
             other.clone()
         }

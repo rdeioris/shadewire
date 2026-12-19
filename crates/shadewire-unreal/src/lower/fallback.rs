@@ -6,8 +6,8 @@ use super::{Lowerer, short};
 use crate::document::Expression;
 
 /// Expressions whose neutral value is one (depths and fades read as fully visible, far away).
-const ONE: [&str; 6] =
-    ["SceneDepth", "PixelDepth", "DepthFade", "DistanceToNearestSurface", "PixelDepthOffset", "AmbientOcclusion"];
+const ONE: [&str; 5] =
+    ["SceneDepth", "DepthFade", "DistanceToNearestSurface", "PixelDepthOffset", "AmbientOcclusion"];
 
 pub fn neutral(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeId, Error> {
     let o = l.origin(f, x);

@@ -21,15 +21,19 @@ pub struct TextureReflection {
     pub derivative_through_stub: bool,
 }
 
-/// Textures a live Sample reads, as `Dag::textures` indices in ascending order.
+/// Textures a live Sample reads or a live stub call is given, as `Dag::textures` indices in ascending order.
 fn used(dag: &Dag, live: &[bool]) -> Vec<usize> {
     let mut used: Vec<usize> = Vec::new();
-    for (i, node) in dag.nodes.iter().enumerate() {
-        if let NodeKind::Sample { texture, .. } = &node.kind
-            && live[i]
-            && !used.contains(texture)
-        {
-            used.push(*texture);
+    for (_, node) in dag.nodes.iter().enumerate().filter(|(i, _)| live[*i]) {
+        let read: &[usize] = match &node.kind {
+            NodeKind::Sample { texture, .. } => std::slice::from_ref(texture),
+            NodeKind::Stub { textures, .. } => textures,
+            _ => &[],
+        };
+        for t in read {
+            if !used.contains(t) {
+                used.push(*t);
+            }
         }
     }
     used.sort();

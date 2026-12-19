@@ -12,7 +12,11 @@ pub const FUNCTION_MODEL: &str = "function";
 /// A node the host implements (`NodeKind::Stub`): a MaterialX nodedef without implementation, compiled as a call
 /// to `shadewire_stub_<name>` returning the struct `<name>_out`. One per distinct nodedef called; the same shape is
 /// the signature of a nodedef's implementation compiled as a function.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// The call's arguments are the value inputs in order; then, when `derivatives` and the code carries host
+/// derivatives, the derivatives of the value inputs that have them (all `_dx`, then all `_dy`); then, per texture
+/// input, the texture and its sampler.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StubDecl {
     /// The node name, `unreal_vt_RVT_Env`: a valid identifier.
     pub name: String,
@@ -23,6 +27,25 @@ pub struct StubDecl {
     pub outputs: Vec<(String, Type, Value)>,
     /// The nodedef, for errors and dumps.
     pub origin: String,
+    /// The names of the texture inputs (MaterialX `filename` ports), each passed as a texture and its sampler after
+    /// the value inputs.
+    pub textures: Vec<String>,
+    /// Under host derivatives (`CompileOptions::host_derivatives`), the call also passes the screen-space
+    /// derivatives of its value inputs, and the result struct has `<output>_dx` and `<output>_dy` members after the
+    /// outputs, for each output of a float type, which the code reads as the outputs' derivatives.
+    pub derivatives: bool,
+    /// Source code the host may compile as the stub's body (a MaterialX `<implementation sourcecode>` of a target
+    /// no back end implements), or `None`.
+    pub code: Option<StubCode>,
+}
+
+/// A stub's source code for one target: what a host that knows the target's language compiles as the body.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct StubCode {
+    /// The MaterialX implementation's `target`, `unreal_hlsl`.
+    pub target: String,
+    /// The implementation's `sourcecode`.
+    pub source: String,
 }
 
 impl StubDecl {
@@ -92,6 +115,7 @@ mod tests {
                 ("roughness".into(), Type::Float, Value::Float(0.25)),
             ],
             origin: "ND_vt".into(),
+            ..StubDecl::default()
         }
     }
 
@@ -125,7 +149,7 @@ mod tests {
             origin: String::new(),
         });
         let r = dag.add(Node {
-            kind: NodeKind::Stub { stub: s, args: vec![p], output: 1 },
+            kind: NodeKind::Stub { stub: s, args: vec![p], output: 1, textures: Vec::new() },
             ty: Type::Float,
             origin: "vt1".into(),
         });
@@ -219,7 +243,7 @@ mod tests {
             origin: String::new(),
         });
         dag.add(Node {
-            kind: NodeKind::Stub { stub: s, args: vec![p], output: 1 },
+            kind: NodeKind::Stub { stub: s, args: vec![p], output: 1, textures: Vec::new() },
             ty: Type::Float,
             origin: String::new(),
         });
@@ -234,7 +258,7 @@ mod tests {
         let mut dag = Dag::new("m");
         let s = dag.add_stub(decl());
         dag.add(Node {
-            kind: NodeKind::Stub { stub: s, args: Vec::new(), output: 0 },
+            kind: NodeKind::Stub { stub: s, args: Vec::new(), output: 0, textures: Vec::new() },
             ty: Type::Color3,
             origin: String::new(),
         });

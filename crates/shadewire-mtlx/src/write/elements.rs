@@ -199,8 +199,8 @@ pub fn compound_element(name: &str, nd: &NodeDef, inputs: &[(&str, Source)]) -> 
 }
 
 /// A call of host stub `stub` (`<{stub.name} name type="multioutput" nodedef=...>` when it has several outputs),
-/// one input per argument.
-pub fn stub_element(name: &str, stub: &StubDecl, args: &[Source]) -> Element {
+/// one input per argument, then per texture input its file and the sampler settings that are not the defaults.
+pub fn stub_element(name: &str, stub: &StubDecl, args: &[Source], textures: &[&TextureDesc]) -> Element {
     let ty = match stub.outputs.as_slice() {
         [(_, only, _)] => only.mtlx_name(),
         _ => "multioutput",
@@ -209,20 +209,61 @@ pub fn stub_element(name: &str, stub: &StubDecl, args: &[Source]) -> Element {
     for ((input_name, input_type), source) in stub.inputs.iter().zip(args) {
         element.push(input(input_name, input_type.mtlx_name(), source));
     }
+    for (input_name, texture) in stub.textures.iter().zip(textures) {
+        let mut file = value_input(input_name, "filename", texture.file.as_str());
+        if let Some(colorspace) = &texture.colorspace {
+            file = file.attr("colorspace", colorspace);
+        }
+        element.push(file);
+        for (suffix, mode) in [("_uaddressmode", texture.address_u), ("_vaddressmode", texture.address_v)] {
+            if mode != AddressMode::Periodic {
+                element.push(value_input(&format!("{input_name}{suffix}"), "string", address_name(mode)));
+            }
+        }
+        if texture.filter != FilterMode::Linear {
+            element.push(value_input(&format!("{input_name}_filtertype"), "string", filter_name(texture.filter)));
+        }
+    }
     element
 }
 
-/// The nodedef of a host stub, without implementation: its inputs, and its outputs with their defaults.
+/// The nodedef of a host stub, without implementation: its inputs (a texture input as a `filename` and the string
+/// inputs of its sampler settings), its outputs with their defaults, and `derivatives="true"` when it has them.
 pub fn stub_nodedef(stub: &StubDecl) -> Element {
     let mut element = Element::new("nodedef").attr("name", &stub.origin).attr("node", &stub.name);
+    if stub.derivatives {
+        element = element.attr("derivatives", "true");
+    }
     for (name, ty) in &stub.inputs {
         element.push(Element::new("input").attr("name", name).attr("type", ty.mtlx_name()));
+    }
+    for name in &stub.textures {
+        element.push(value_input(name, "filename", ""));
+        element.push(value_input(&format!("{name}_uaddressmode"), "string", "periodic"));
+        element.push(value_input(&format!("{name}_vaddressmode"), "string", "periodic"));
+        element.push(value_input(&format!("{name}_filtertype"), "string", "linear"));
     }
     for (name, ty, value) in &stub.outputs {
         let output = Element::new("output").attr("name", name).attr("type", ty.mtlx_name());
         element.push(output.attr("default", value_text(value)));
     }
     element
+}
+
+/// A host stub's definition: its nodedef (`stub_nodedef`), then the implementation carrying its source code, if
+/// it has some (`<implementation name="IM_<node>" nodedef target sourcecode/>`).
+pub fn stub_definition(stub: &StubDecl) -> Vec<Element> {
+    let mut out = vec![stub_nodedef(stub)];
+    if let Some(code) = &stub.code {
+        out.push(
+            Element::new("implementation")
+                .attr("name", format!("IM_{}", stub.name))
+                .attr("nodedef", &stub.origin)
+                .attr("target", &code.target)
+                .attr("sourcecode", &code.source),
+        );
+    }
+    out
 }
 
 /// `<output name type nodename [output]/>`.

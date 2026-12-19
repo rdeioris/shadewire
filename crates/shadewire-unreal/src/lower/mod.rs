@@ -2,6 +2,7 @@
 //! values they read. Function calls open a frame of their own; reroutes, switches and function inputs are followed
 //! as Unreal's compiler follows them, and each input's mask is applied to what it reads, as Unreal applies it.
 
+pub mod custom;
 pub mod fallback;
 pub mod landscape;
 pub mod math;
@@ -222,6 +223,8 @@ impl<'a> Lowerer<'a> {
             "RuntimeVirtualTextureSample" | "RuntimeVirtualTextureSampleParameter" => {
                 virtual_texture::virtual_texture(self, f, x, out)
             }
+            "Custom" => custom::custom(self, f, x, out),
+            "PixelDepth" => custom::pixel_depth(self, f, x),
             _ => fallback::neutral(self, f, x),
         }
     }

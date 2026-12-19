@@ -47,8 +47,12 @@ impl Dag {
         for arg in node_args(&node.kind) {
             assert!(arg.0 < id.0, "forward reference from {:?} to {:?}", id, arg);
         }
-        if let NodeKind::Stub { stub, args, output } = &node.kind {
+        if let NodeKind::Stub { stub, args, output, textures } = &node.kind {
             let decl = self.stubs.get(*stub).unwrap_or_else(|| panic!("{id:?} calls undeclared stub {stub}"));
+            assert_eq!(textures.len(), decl.textures.len(), "{id:?}: stub {} takes {} textures", decl.name, decl.textures.len());
+            for t in textures {
+                assert!(*t < self.textures.len(), "{id:?}: stub {} is given undeclared texture {t}", decl.name);
+            }
             assert_eq!(
                 args.len(),
                 decl.inputs.len(),

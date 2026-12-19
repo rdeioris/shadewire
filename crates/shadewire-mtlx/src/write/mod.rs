@@ -20,7 +20,7 @@ use shadewire_nodes::document::empty_document;
 use shadewire_nodes::library::standard;
 
 use catalog::is_shadewire_category;
-use elements::{Source, input, stub_nodedef};
+use elements::{Source, input, stub_definition, stub_nodedef};
 use names::{Names, sanitize_name};
 use patterns::write_patterns;
 use plan::plan;
@@ -173,7 +173,7 @@ fn material_parts(dag: &Dag, options: &WriteOptions) -> Result<Parts, Error> {
     let shader_level = write_surface(dag, &index, &mut patterns, &mut names, &name, &shader_name)?;
     write_extra_fields(dag, &index, &mut patterns)?;
     // The host stubs called, as nodedefs without implementation.
-    let nodedefs = patterns.stubs_written.iter().map(|s| stub_nodedef(&dag.stubs[*s])).collect();
+    let nodedefs = patterns.stubs_written.iter().flat_map(|s| stub_definition(&dag.stubs[*s])).collect();
     let graph: Vec<Element> = patterns.inputs.iter().chain(&patterns.nodes).chain(&patterns.outputs).cloned().collect();
     let used = shadewire_categories(&graph);
     let mut body = Vec::new();
@@ -217,7 +217,7 @@ fn function_parts(dag: &Dag, signature: &StubDecl, options: &WriteOptions) -> Re
             }
         }
     }
-    let mut nodedefs: Vec<Element> = patterns.stubs_written.iter().map(|s| stub_nodedef(&dag.stubs[*s])).collect();
+    let mut nodedefs: Vec<Element> = patterns.stubs_written.iter().flat_map(|s| stub_definition(&dag.stubs[*s])).collect();
     nodedefs.push(stub_nodedef(signature));
     let graph: Vec<Element> = patterns.nodes.iter().chain(&patterns.outputs).cloned().collect();
     let used = shadewire_categories(&graph);

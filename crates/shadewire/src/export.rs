@@ -97,6 +97,9 @@ pub struct ExportNode {
     /// A stub call's declaration, an index into `stubs`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stub: Option<usize>,
+    /// A stub call's textures, indices into `textures`, one per texture input of its declaration.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub textures: Vec<usize>,
     /// The output of the stub a stub node reads, by name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
@@ -204,6 +207,7 @@ fn empty(kind: &'static str, ty: Type) -> ExportNode {
         uv: None,
         grad: None,
         stub: None,
+        textures: Vec::new(),
         output: None,
         origin: None,
     }
@@ -294,7 +298,7 @@ pub fn export(dag: &Dag) -> ExportDocument {
                 NodeKind::Lookup { table, index } => {
                     ExportNode { table: Some(*table), args: vec![index.0], ..empty("lookup", n.ty) }
                 }
-                NodeKind::Stub { stub, args, output } => {
+                NodeKind::Stub { stub, args, output, textures } => {
                     let decl = &dag.stubs[*stub];
                     ExportNode {
                         stub: Some(*stub),
@@ -302,6 +306,7 @@ pub fn export(dag: &Dag) -> ExportDocument {
                         output: Some(decl.outputs[*output].0.clone()),
                         index: Some(*output as u32),
                         args: args.iter().map(|a| a.0).collect(),
+                        textures: textures.clone(),
                         value: Some((&decl.outputs[*output].2).into()),
                         ..empty("stub", n.ty)
                     }

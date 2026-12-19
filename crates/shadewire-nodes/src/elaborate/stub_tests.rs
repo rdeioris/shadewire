@@ -66,11 +66,11 @@ fn under_host_every_output_read_is_a_stub_node_of_one_call() {
         ]
     );
     let field = |name: &str| dag.node(dag.surface.fields.iter().find(|f| f.name == name).unwrap().node);
-    let NodeKind::Stub { stub, args: color_args, output: 0 } = &field("base_color").kind else {
+    let NodeKind::Stub { stub, args: color_args, output: 0, .. } = &field("base_color").kind else {
         panic!("{:?}", field("base_color"))
     };
     assert_eq!(*stub, s);
-    let NodeKind::Stub { stub, args: rough_args, output: 2 } = &field("specular_roughness").kind else {
+    let NodeKind::Stub { stub, args: rough_args, output: 2, .. } = &field("specular_roughness").kind else {
         panic!("{:?}", field("specular_roughness"))
     };
     assert_eq!(*stub, s);
@@ -101,12 +101,12 @@ fn a_stub_call_is_one_node_per_output_read() {
 #[test]
 fn a_stub_needs_value_ports_and_an_identifier_name() {
     let text = r#"<nodedef name="ND_named" node="named">
-          <input name="file" type="filename" value="" /><output name="out" type="float" />
+          <input name="layer" type="BSDF" /><output name="out" type="float" />
         </nodedef>
         <named name="n" type="float"/>
         <standard_surface name="s" type="surfaceshader"><input name="base" type="float" nodename="n"/></standard_surface>
         <surfacematerial name="m" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s"/></surfacematerial>"#;
     let options = IrOptions { stubs: Stubs::Host(None), ..IrOptions::with_models(&["standard_surface"]) };
     let err = elaborate(&doc(text), &standard(), &options, None).unwrap_err();
-    assert!(err.to_string().contains("port file of a host stub must be of a value type"), "{err}");
+    assert!(err.to_string().contains("port layer of a host stub must be of a value type"), "{err}");
 }

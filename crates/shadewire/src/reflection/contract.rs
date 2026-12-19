@@ -99,6 +99,10 @@ pub struct HostFunction {
     pub name: String,
     pub params: Vec<ContractParam>,
     pub returns: HostReturn,
+    /// After `params`, a texture and its sampler for each name (a stub's texture inputs): `<name>` and
+    /// `<name>_sampler`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub textures: Vec<String>,
 }
 
 /// What a host function returns.
@@ -142,20 +146,41 @@ pub fn host_functions(reflection: &Reflection) -> Vec<HostFunction> {
 /// `shadewire_stub_<name>(inputs) -> <name>_out` (or a function's `shadewire_fn_<name>`), its parameters and
 /// members named as the code names them.
 pub fn stub_function(stub: &StubReflection) -> HostFunction {
-    let names = param_names(stub.inputs.iter().map(|p| p.name.as_str()));
+    // Value and texture inputs named together, so none collide.
+    let mut names = param_names(stub.inputs.iter().map(|p| p.name.as_str()).chain(stub.textures.iter().map(String::as_str)));
+    let textures = names.split_off(stub.inputs.len());
+    let mut params: Vec<ContractParam> =
+        stub.inputs.iter().zip(&names).map(|(p, name)| ContractParam { name: name.clone(), ty: p.ty }).collect();
+    let mut fields: Vec<ContractParam> =
+        stub.outputs.iter().map(|o| ContractParam { name: ident(&o.name), ty: o.ty }).collect();
+    if stub.derivatives {
+        for axis in ["_dx", "_dy"] {
+            for (p, name) in stub.inputs.iter().zip(&names).filter(|(p, _)| differentiable(p.ty)) {
+                params.push(ContractParam { name: format!("{name}{axis}"), ty: p.ty });
+            }
+        }
+        for axis in ["_dx", "_dy"] {
+            for o in stub.outputs.iter().filter(|o| differentiable(o.ty)) {
+                fields.push(ContractParam { name: format!("{}{axis}", ident(&o.name)), ty: o.ty });
+            }
+        }
+    }
     HostFunction {
         name: stub.function.clone(),
-        params: stub.inputs.iter().zip(names).map(|(p, name)| ContractParam { name, ty: p.ty }).collect(),
-        returns: HostReturn::Struct {
-            name: stub.struct_name.clone(),
-            fields: stub.outputs.iter().map(|o| ContractParam { name: ident(&o.name), ty: o.ty }).collect(),
-        },
+        params,
+        returns: HostReturn::Struct { name: stub.struct_name.clone(), fields },
+        textures,
     }
+}
+
+/// Whether values of `ty` carry derivatives: floats, vectors and colours.
+fn differentiable(ty: Type) -> bool {
+    matches!(ty, Type::Float | Type::Vector2 | Type::Vector3 | Type::Vector4 | Type::Color3 | Type::Color4)
 }
 
 fn context_functions(context: &ContextReflection) -> Vec<HostFunction> {
     let mut out = Vec::new();
-    let read = |name: String, ty| HostFunction { name, params: Vec::new(), returns: HostReturn::Value(ty) };
+    let read = |name: String, ty| HostFunction { name, params: Vec::new(), returns: HostReturn::Value(ty), textures: Vec::new() };
     for entry in context.varyings.iter().chain(&context.derived).chain(&context.globals) {
         out.push(read(format!("{HOST_PREFIX}{}", entry.name), entry.ty));
     }
@@ -172,6 +197,7 @@ fn context_functions(context: &ContextReflection) -> Vec<HostFunction> {
             name: format!("{HOST_PREFIX}{t}"),
             params: vec![ContractParam { name: "v".into(), ty: Type::Vector3 }],
             returns: HostReturn::Value(Type::Vector3),
+            textures: Vec::new(),
         });
     }
     out

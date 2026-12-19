@@ -62,6 +62,17 @@ pub struct Document {
     /// nodedef (`ND_standard_surface_surfaceshader` by `NG_standard_surface_surfaceshader_100`), as
     /// `(nodedef, nodegraph)`.
     pub graph_implementations: Vec<(String, String)>,
+    /// `<implementation nodedef="..." target="..." sourcecode="..."/>`: source code for a nodedef in a target's
+    /// language, which a nodedef without other implementation carries to the host as its stub's code.
+    pub source_implementations: Vec<SourceImplementation>,
+}
+
+/// An `<implementation>` with inline `sourcecode`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceImplementation {
+    pub nodedef: String,
+    pub target: String,
+    pub source: String,
 }
 
 /// A document with nothing in it, for lowering that starts from no document (`Elaborator::standalone`).
@@ -82,6 +93,7 @@ impl Document {
             unitdefs: Vec::new(),
             geompropdefs: Vec::new(),
             graph_implementations: Vec::new(),
+            source_implementations: Vec::new(),
         }
     }
 }

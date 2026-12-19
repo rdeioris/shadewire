@@ -88,6 +88,8 @@ pub fn cone(dag: &Dag, live: &[bool]) -> Vec<bool> {
         match &n.kind {
             NodeKind::Sample { uv, grad: None, .. } => stack.push(*uv),
             NodeKind::Op { op: Op::Dpdx | Op::Dpdy, args } => stack.push(args[0]),
+            // A stub with derivatives is passed its inputs'.
+            NodeKind::Stub { stub, args, .. } if dag.stubs[*stub].derivatives => stack.extend(args.iter().copied()),
             _ => {}
         }
     }
@@ -102,6 +104,8 @@ pub fn cone(dag: &Dag, live: &[bool]) -> Vec<bool> {
                 needed[id.index()] = true;
                 stack.extend(differentiated_args(o, args.len()).into_iter().map(|k| args[k]));
             }
+            // Its output's derivative comes back from the call (whose inputs' derivatives the seeds above carry).
+            NodeKind::Stub { stub, .. } if dag.stubs[*stub].derivatives => needed[id.index()] = true,
             _ => {}
         }
     }
@@ -140,6 +144,10 @@ pub fn reflect_reads(dag: &Dag, reflection: &mut Reflection) {
     transforms.dedup();
     reflection.context.derivatives = derivatives;
     reflection.context.transforms = transforms;
+    // The code passes derivatives to the stubs declared with them.
+    for s in &mut reflection.stubs {
+        s.derivatives = dag.stubs.iter().any(|d| d.name == s.name && d.derivatives);
+    }
 }
 
 /// The host function name (after `shadewire_host_`) a context read's derivatives append `_dx` / `_dy` to: the

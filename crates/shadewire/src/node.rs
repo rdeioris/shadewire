@@ -42,11 +42,13 @@ pub enum NodeKind {
     },
     /// Output `output` of a call to `Dag::stubs[stub]` with `args`, one per input in order: a value the host
     /// computes (`shadewire_stub_<name>`). Pure: the same arguments give the same outputs within one evaluation, so
-    /// back ends make one call per `(stub, args)` and read every output of it. The node's type is the output's.
+    /// back ends make one call per `(stub, args, textures)` and read every output of it. The node's type is the
+    /// output's. `textures` index `Dag::textures`, one per texture input of the declaration.
     Stub {
         stub: usize,
         args: Vec<NodeId>,
         output: usize,
+        textures: Vec<usize>,
     },
     /// Input `index` of a function (`Dag::signature`): the argument its caller passes. The node's type is the
     /// input's.

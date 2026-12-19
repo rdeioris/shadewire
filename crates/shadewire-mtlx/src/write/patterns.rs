@@ -43,7 +43,7 @@ pub struct Patterns<'a> {
     /// The output `reach` made for a node.
     pub(super) reached: HashMap<NodeId, String>,
     /// The node written for each stub call, by `(stub, args)`.
-    pub(super) stub_calls: HashMap<(usize, Vec<NodeId>), String>,
+    pub(super) stub_calls: HashMap<(usize, Vec<NodeId>, Vec<usize>), String>,
     /// The stubs whose calls are written, by `Dag::stubs` index in the order first written: their nodedefs go into
     /// the document.
     pub stubs_written: Vec<usize>,

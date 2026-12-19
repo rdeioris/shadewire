@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::MaterialOptions;
-use super::derivative::{Axis, cone, derivative, dnode};
+use super::derivative::{Axis, cone, derivative, differentiable, dnode};
 use super::ops::op;
 use super::values::*;
 use crate::reflection::TextureReflection;
@@ -75,6 +75,13 @@ pub fn stub_call_name(index: usize) -> String {
     format!("n{index}_call")
 }
 
+fn stub_of(kind: &NodeKind) -> usize {
+    match kind {
+        NodeKind::Stub { stub, .. } => *stub,
+        _ => unreachable!("a stub read"),
+    }
+}
+
 /// `table[clamp(index, 0, len - 1)]`: a table read at a run-time index, of the table's element type. A float
 /// index is truncated toward zero, as the interpreter does.
 pub fn lookup(dag: &Dag, table: usize, index: Expr) -> Expr {
@@ -141,14 +148,16 @@ fn lets(
     let names = ResourceNames::of(dag);
     let params = dag.signature.as_ref().map(|s| param_names(s.inputs.iter().map(|i| i.0.as_str())));
     let mut nodes = vec![Vec::new(); dag.nodes.len()];
-    // The first live node of each `(stub, args)`, which makes the call every output read of it shares.
-    let mut calls: HashMap<(usize, &[NodeId]), usize> = HashMap::new();
+    // The first live node of each `(stub, args, textures)`, which makes the call every output read of it shares.
+    let mut calls: HashMap<(usize, &[NodeId], &[usize]), usize> = HashMap::new();
     for (i, n) in dag.nodes.iter().enumerate() {
         if !live[i] {
             continue;
         }
         let id = NodeId(i as u32);
         let ty = Ty::of(n.ty);
+        // For a stub output: the call's local and the output, which its derivatives read too.
+        let mut stub_read: Option<(Expr, usize)> = None;
         let value = match &n.kind {
             NodeKind::Uniform { name, .. } => {
                 let member = member_of(name);
@@ -185,22 +194,35 @@ fn lets(
                 literal(&Value::zero(n.ty))
             }
             NodeKind::Lookup { table, index } => lookup(dag, *table, node(*index, Ty::of(dag.node(*index).ty))),
-            NodeKind::Stub { stub, args, output } => {
+            NodeKind::Stub { stub, args, output, textures } => {
                 let decl = &dag.stubs[*stub];
                 let result = Ty::Struct(decl.struct_name());
-                let first = *calls.entry((*stub, args.as_slice())).or_insert(i);
+                let first = *calls.entry((*stub, args.as_slice(), textures.as_slice())).or_insert(i);
                 if first == i {
-                    let values = args
+                    let mut values: Vec<Expr> = args
                         .iter()
                         .zip(&decl.inputs)
                         .map(|(a, (_, t))| cast(node(*a, Ty::of(dag.node(*a).ty)), &Ty::of(*t)))
                         .collect();
+                    if decl.derivatives && options.host_derivatives {
+                        for axis in [Axis::X, Axis::Y] {
+                            for (a, (_, t)) in args.iter().zip(&decl.inputs).filter(|(_, (_, t))| differentiable(*t)) {
+                                values.push(cast(dnode(dag, &carried, *a, axis), &Ty::of(*t)));
+                            }
+                        }
+                    }
+                    for t in textures {
+                        values.push(Expr::name(names.texture(*t), Ty::Texture2d));
+                        values.push(Expr::name(names.sampler(*t), Ty::Sampler));
+                    }
                     let call = Expr::call(decl.function_name(), values, result.clone());
                     let name = stub_call_name(i);
                     nodes[i].push(Stmt::Let { name, ty: result.clone(), value: Some(call), mutable: false });
                 }
                 let (name, out_ty, _) = &decl.outputs[*output];
-                cast(Expr::name(stub_call_name(first), result).member(ident(name), Ty::of(*out_ty)), &ty)
+                let call = Expr::name(stub_call_name(first), result);
+                stub_read = Some((call.clone(), *output));
+                cast(call.member(ident(name), Ty::of(*out_ty)), &ty)
             }
             NodeKind::Param(index) => {
                 let names = params.as_ref().expect("a param belongs to a function");
@@ -213,7 +235,15 @@ fn lets(
         lines.push(Stmt::Let { name: format!("n{i}"), ty: ty.clone(), value: Some(value), mutable: false });
         if carried[i] {
             for axis in [Axis::X, Axis::Y] {
-                let value = derivative(dag, Some(reflection), &carried, id, axis);
+                let value = match &stub_read {
+                    // A stub with derivatives returns its outputs'.
+                    Some((call, output)) => {
+                        let (name, out_ty, _) = &dag.stubs[stub_of(&n.kind)].outputs[*output];
+                        let member = format!("{}{}", ident(name), axis.suffix());
+                        cast(call.clone().member(member, Ty::of(*out_ty)), &ty)
+                    }
+                    None => derivative(dag, Some(reflection), &carried, id, axis),
+                };
                 lines.push(Stmt::Let {
                     name: format!("n{i}{}", axis.suffix()),
                     ty: ty.clone(),

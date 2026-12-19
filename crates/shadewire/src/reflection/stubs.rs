@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{Dag, NodeKind, StubDecl, Type, Value};
+use crate::{Dag, NodeKind, StubCode, StubDecl, Type, Value};
 
 /// A host stub the code calls (`StubDecl`): the host defines `function`, returning the struct `struct_name` whose
 /// members are the outputs in order. Names are as authored; the code's parameter and member names are those
@@ -18,6 +18,17 @@ pub struct StubReflection {
     pub outputs: Vec<StubPort>,
     /// The nodedef the stub declares.
     pub origin: String,
+    /// The texture inputs (`StubDecl::textures`): the function takes each as a texture and its sampler, after the
+    /// value inputs and their derivatives.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub textures: Vec<String>,
+    /// Whether the call passes the value inputs' derivatives and reads the outputs' from the result
+    /// (`StubDecl::derivatives`, in code compiled with host derivatives).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub derivatives: bool,
+    /// The source code the declaration carries for the host (`StubDecl::code`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<StubCode>,
 }
 
 /// A stub input, or an output with its `default`: what a host without the stub's implementation returns.
@@ -60,19 +71,23 @@ fn reflect_decl(s: &StubDecl, function: String) -> StubReflection {
             .map(|(name, ty, value)| StubPort { name: name.clone(), ty: *ty, default: Some(value.clone()) })
             .collect(),
         origin: s.origin.clone(),
+        textures: s.textures.clone(),
+        derivatives: false,
+        code: s.code.clone(),
     }
 }
 
-/// For each texture, whether a live sample of it has coordinates (or explicit gradients) that depend on a stub
-/// output, by `Dag::textures` index. With host derivatives a stub output's derivative is zero (the host cannot
-/// differentiate code it has not seen), so such a lookup's gradients miss the stub's part.
+/// For each texture, whether a live sample of it has coordinates (or explicit gradients) that depend on the output
+/// of a stub without derivatives (`StubDecl::derivatives`), by `Dag::textures` index. With host derivatives such a
+/// stub output's derivative is zero (the host cannot differentiate code it has not seen), so such a lookup's
+/// gradients miss the stub's part.
 pub fn derivative_through_stub(dag: &Dag, live: &[bool]) -> Vec<bool> {
     let mut through = vec![false; dag.nodes.len()];
     let mut out = vec![false; dag.textures.len()];
     for (i, node) in dag.nodes.iter().enumerate() {
         // A sample's own derivative is zero anyway (a dependent read): only ops carry a stub's.
         through[i] = match &node.kind {
-            NodeKind::Stub { .. } => true,
+            NodeKind::Stub { stub, .. } => !dag.stubs[*stub].derivatives,
             NodeKind::Sample { .. } => false,
             kind => crate::dag::node_args(kind).iter().any(|a| through[a.index()]),
         };

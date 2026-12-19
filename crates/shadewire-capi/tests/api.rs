@@ -641,7 +641,10 @@ fn an_unreal_graph_lowers_lists_its_materials_and_reports_its_warnings() {
     assert_eq!(unsafe { CStr::from_ptr(shadewire_ir_source(ir)) }.to_str().unwrap(), "unreal");
     let mut warnings = null_mut();
     assert_eq!(unsafe { shadewire_ir_warnings(ir, &mut warnings, null_mut()) }, shadewire_status::SHADEWIRE_OK);
-    assert!(unsafe { CStr::from_ptr(shadewire_strings_get(warnings, 0)) }.to_str().unwrap().contains("Custom"));
+    // The Custom expression is carried as a host stub with its code: no warning names it.
+    for i in 0..unsafe { shadewire_strings_count(warnings) } {
+        assert!(!unsafe { CStr::from_ptr(shadewire_strings_get(warnings, i)) }.to_str().unwrap().contains("Custom"));
+    }
     unsafe { shadewire_strings_free(warnings) };
     unsafe { shadewire_ir_free(ir) };
 

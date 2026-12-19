@@ -16,7 +16,7 @@ pub(crate) fn count_readers(dag: &Dag, index: &Index, plan: &mut Plan) {
     // (node read, whether that read is an input that may carry the node's value instead)
     let mut reads: Vec<(NodeId, bool)> = Vec::new();
     // A stub call is written once for all the nodes with its stub and arguments: its arguments are read once.
-    let mut calls: HashSet<(usize, &[NodeId])> = HashSet::new();
+    let mut calls: HashSet<(usize, &[NodeId], &[usize])> = HashSet::new();
     for (position, node) in dag.nodes.iter().enumerate() {
         if plan.interior.contains(&NodeId(position as u32)) {
             continue;
@@ -36,8 +36,8 @@ pub(crate) fn count_readers(dag: &Dag, index: &Index, plan: &mut Plan) {
                 reads.extend(grad.iter().flatten().map(|g| (*g, false)));
             }
             NodeKind::Lookup { index, .. } => reads.push((*index, false)),
-            NodeKind::Stub { stub, args, .. } => {
-                if calls.insert((*stub, args.as_slice())) {
+            NodeKind::Stub { stub, args, textures, .. } => {
+                if calls.insert((*stub, args.as_slice(), textures.as_slice())) {
                     reads.extend(args.iter().map(|a| (*a, true)));
                 }
             }

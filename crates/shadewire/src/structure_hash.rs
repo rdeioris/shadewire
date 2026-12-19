@@ -50,6 +50,15 @@ impl Fnv {
             self.text(ty.mtlx_name());
             self.value(value);
         }
+        self.number(decl.textures.len() as u64);
+        for name in &decl.textures {
+            self.text(name);
+        }
+        self.byte(decl.derivatives as u8);
+        if let Some(code) = &decl.code {
+            self.text(&code.target);
+            self.text(&code.source);
+        }
     }
 
     /// Booleans and integers are hashed natively, so large integers stay distinct.
@@ -122,13 +131,20 @@ pub fn structure_hash(dag: &Dag) -> String {
                 }
                 h.number(index.0 as u64);
             }
-            NodeKind::Stub { stub, args, output } => {
+            NodeKind::Stub { stub, args, output, textures } => {
                 h.byte(6);
                 h.declaration(&dag.stubs[*stub]);
                 h.number(*output as u64);
                 h.number(args.len() as u64);
                 for arg in args {
                     h.number(arg.0 as u64);
+                }
+                h.number(textures.len() as u64);
+                for t in textures {
+                    let desc = &dag.textures[*t];
+                    h.text(&desc.file);
+                    h.text(desc.colorspace.as_deref().unwrap_or(""));
+                    h.text(&format!("{:?}{:?}{:?}", desc.address_u, desc.address_v, desc.filter));
                 }
             }
             NodeKind::Param(index) => {

@@ -74,7 +74,11 @@ impl<'a> Elaborator<'a> {
         let value_inputs = nd.inputs.iter().filter(|p| matches!(p.port_type, PortType::Value(_))).count();
         match op_for_category(&node.category, out, value_inputs) {
             Some(op) => self.leaf(scope, node, nd, op, out, at),
-            None if self.options.stubs.accepts(&node.category) => self.stub_call(scope, node, nd, output, at),
+            // A nodedef carrying its own source code is a host function by declaration, not a typo: a call
+            // whatever `IrOptions::stubs` says.
+            None if self.options.stubs.accepts(&node.category) || self.index.source_implementation(&nd.name).is_some() => {
+                self.stub_call(scope, node, nd, output, at)
+            }
             None => Err(Error::MissingLeafImpl { at: at.clone(), nodedef: nd.name.clone() }),
         }
     }

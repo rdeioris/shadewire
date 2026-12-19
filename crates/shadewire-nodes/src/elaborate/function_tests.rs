@@ -136,6 +136,7 @@ fn a_front_end_builds_a_function_from_its_own_graph() {
         inputs: vec![("position".into(), Type::Vector3)],
         outputs: vec![("height".into(), Type::Float, Value::Float(0.0))],
         origin: "ND_probe".into(),
+        ..shadewire::StubDecl::default()
     };
     let options = IrOptions::default();
     let synthetic = Synthetic::new();

@@ -62,8 +62,9 @@ fn body(node: &Node) -> String {
             format!("{:?}({})", op, args.join(", "))
         }
         NodeKind::Lookup { table, index } => format!("lookup L{table}[%{}]", index.index()),
-        NodeKind::Stub { stub, args, output } => {
-            let args: Vec<String> = args.iter().map(|a| format!("%{}", a.index())).collect();
+        NodeKind::Stub { stub, args, output, textures } => {
+            let mut args: Vec<String> = args.iter().map(|a| format!("%{}", a.index())).collect();
+            args.extend(textures.iter().map(|t| format!("T{t}")));
             format!("stub S{stub}({}).{output}", args.join(", "))
         }
         NodeKind::Param(index) => format!("param {index}"),

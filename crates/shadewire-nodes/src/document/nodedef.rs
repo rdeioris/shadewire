@@ -36,6 +36,9 @@ pub struct NodeDef {
     pub version: Option<String>,
     /// `isdefaultversion="true"`: the version a node without `version=` gets.
     pub is_default_version: bool,
+    /// `derivatives="true"`: as a host stub, it takes its inputs' derivatives and returns its outputs'
+    /// (`StubDecl::derivatives`).
+    pub derivatives: bool,
     pub line: u32,
 }
 
@@ -78,6 +81,7 @@ pub fn build_nodedef(element: &Element, inherit: &Inherit) -> NodeDef {
         inherits: own(element.attr("inherit")),
         version: own(element.attr("version")),
         is_default_version: element.attr("isdefaultversion") == Some("true"),
+        derivatives: element.attr("derivatives") == Some("true"),
         line: element.line,
     }
 }

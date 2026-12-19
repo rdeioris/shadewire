@@ -1,6 +1,6 @@
 //! Writing one sample, op or kept compound into the nodegraph, its inputs read from the nodes already written.
 
-use shadewire::{Dag, Error, Location, NodeId, NodeKind, Type, Value};
+use shadewire::{Dag, Error, Location, NodeId, NodeKind, TextureDesc, Type, Value};
 use shadewire_nodes::Index;
 use shadewire_nodes::document::{NodeDef, PortType};
 
@@ -119,9 +119,10 @@ impl Patterns<'_> {
     /// with the same stub and arguments reads its output from that node.
     pub(super) fn write_stub(&mut self, dag: &Dag, plan: &Plan, id: NodeId) -> Result<(), Error> {
         let node = dag.node(id);
-        let NodeKind::Stub { stub, args, output } = &node.kind else { return Ok(()) };
+        let NodeKind::Stub { stub, args, output, textures } = &node.kind else { return Ok(()) };
         let decl = &dag.stubs[*stub];
-        let name = match self.stub_calls.get(&(*stub, args.clone())) {
+        let key = (*stub, args.clone(), textures.clone());
+        let name = match self.stub_calls.get(&key) {
             Some(name) => name.clone(),
             None => {
                 let mut sources = Vec::with_capacity(args.len());
@@ -129,8 +130,9 @@ impl Patterns<'_> {
                     sources.push(self.source(dag, plan, *arg)?);
                 }
                 let name = self.node_name(node, &decl.name, id.index());
-                self.nodes.push(stub_element(&name, decl, &sources));
-                self.stub_calls.insert((*stub, args.clone()), name.clone());
+                let descs: Vec<&TextureDesc> = textures.iter().map(|t| &dag.textures[*t]).collect();
+                self.nodes.push(stub_element(&name, decl, &sources, &descs));
+                self.stub_calls.insert(key, name.clone());
                 if !self.stubs_written.contains(stub) {
                     self.stubs_written.push(*stub);
                 }

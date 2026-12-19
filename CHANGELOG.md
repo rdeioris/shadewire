@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Host stubs carry textures, derivatives and code; Unreal Custom expressions are stubs.** `StubDecl` gains
+  `textures` (texture inputs: the call passes each as a texture and its sampler, after the value inputs, and
+  `NodeKind::Stub::textures` gives the `Dag::textures` each call reads), `derivatives` (in code compiled with host
+  derivatives the call also passes the differentiable inputs' derivatives, `<input>_dx` then `<input>_dy`, and the
+  result struct carries `<output>_dx` and `<output>_dy`) and `code` (`StubCode`: source for a host target). In
+  MaterialX a texture input is a `filename` input with `<name>_uaddressmode`, `<name>_vaddressmode` and
+  `<name>_filtertype` string inputs, `derivatives="true"` is on the nodedef, and the code is an
+  `<implementation nodedef=... target=... sourcecode=...>`; a nodedef with such an implementation is a stub call
+  whatever `IrOptions::stubs` says. A Custom expression lowers to the stub `ND_unreal_custom_<hash>` (FNV-1a of its
+  defines, code, inputs and outputs): an input per value input, typed by what is linked, a texture input per
+  texture object, outputs `out` then the additional outputs (all defaulting to 0), derivatives, and the code
+  (target `unreal_hlsl`) after its `#define`s. Material attributes outputs and include files keep the 0 fallback.
+  PixelDepth is the stub `ND_unreal_pixel_depth` (one float `out`, Unreal's centimetres, defaulting to 1).
+
 - **Unreal: runtime virtual textures as stubs and functions.** A Runtime Virtual Texture Sample of asset `A` is a
   call of the host stub `ND_unreal_vt_<A>`: input `position` (the sample's WorldPosition, else the shading point,
   in Unreal's centimetres), an output per channel the texture's material type stores, in lower case, defaulting to

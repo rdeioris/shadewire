@@ -45,6 +45,12 @@ pub fn build(root: &Element, file: Option<&str>) -> Result<Document, Error> {
             "implementation" => {
                 if let (Some(nodedef), Some(graph)) = (child.attr("nodedef"), child.attr("nodegraph")) {
                     doc.graph_implementations.push((qualify(namespace, nodedef), qualify(namespace, graph)));
+                } else if let (Some(nodedef), Some(source)) = (child.attr("nodedef"), child.attr("sourcecode")) {
+                    doc.source_implementations.push(super::SourceImplementation {
+                        nodedef: qualify(namespace, nodedef),
+                        target: child.attr("target").unwrap_or("").to_string(),
+                        source: source.to_string(),
+                    });
                 }
             }
             "unittypedef" | "typedef" | "look" | "token" | "materialassign" | "variantset" | "variantassign"

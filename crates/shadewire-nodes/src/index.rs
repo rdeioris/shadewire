@@ -47,6 +47,11 @@ impl<'a> Index<'a> {
         })
     }
 
+    /// The inline source code implementing a nodedef, if any (`Document::source_implementations`).
+    pub fn source_implementation(&self, nodedef: &str) -> Option<&'a crate::document::SourceImplementation> {
+        self.documents.iter().find_map(|d| d.source_implementations.iter().find(|s| s.nodedef == nodedef))
+    }
+
     /// The file of the document holding `graph`, if it was named.
     pub fn graph_file(&self, graph: &NodeGraph) -> Option<&'a str> {
         let document = self.documents.iter().find(|d| d.nodegraphs.iter().any(|g| std::ptr::eq(g, graph)))?;

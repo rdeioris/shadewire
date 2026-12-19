@@ -112,7 +112,7 @@ pub struct Elaborator<'a> {
     /// The nodes a front end made up (`Elaborator::standalone`); `None` when built from a document.
     pub synthetic: Option<&'a Synthetic>,
     /// Stub calls made so far, by `(scope id, node name)`: the stub and its arguments, shared by the node's outputs.
-    pub stub_calls: HashMap<(u32, String), (usize, Vec<NodeId>)>,
+    pub stub_calls: HashMap<(u32, String), (usize, Vec<NodeId>, Vec<usize>)>,
 }
 
 impl<'a> Elaborator<'a> {

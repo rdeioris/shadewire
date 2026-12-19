@@ -4,6 +4,10 @@ expression: written.text
 ---
 <?xml version="1.0"?>
 <materialx version="1.39">
+  <nodedef name="ND_unreal_custom_ac5352be3f028259" derivatives="true" node="unreal_custom_ac5352be3f028259">
+    <output name="out" type="vector3" default="0, 0, 0" />
+  </nodedef>
+  <implementation name="IM_unreal_custom_ac5352be3f028259" nodedef="ND_unreal_custom_ac5352be3f028259" sourcecode="return 0.25;" target="unreal_hlsl" />
   <nodegraph name="NG_M_Geometry">
     <position name="MaterialExpressionWorldPosition_0" type="vector3">
       <input name="space" type="string" value="world" />
@@ -291,12 +295,13 @@ expression: written.text
       <input name="in1" type="vector3" nodename="MaterialExpressionVertexNormalWS_0_2" />
       <input name="in2" type="vector3" nodename="MaterialExpressionCameraVectorWS_0_2" />
     </dotproduct>
+    <unreal_custom_ac5352be3f028259 name="MaterialExpressionCustom_0" type="vector3" nodedef="ND_unreal_custom_ac5352be3f028259" />
     <convert name="MaterialExpressionMultiply_1" type="vector3" nodedef="ND_convert_float_vector3">
       <input name="in" type="float" nodename="MaterialExpressionDotProduct_0" />
     </convert>
     <multiply name="MaterialExpressionMultiply_1_2" type="vector3">
       <input name="in1" type="vector3" nodename="MaterialExpressionMultiply_1" />
-      <input name="in2" type="vector3" value="0, 0, 0" />
+      <input name="in2" type="vector3" nodename="MaterialExpressionCustom_0" />
     </multiply>
     <extract name="M_Geometry_Metallic" type="float">
       <input name="in" type="vector3" nodename="MaterialExpressionMultiply_1_2" />

@@ -36,9 +36,12 @@ impl Rebuilder {
                 grad: grad.map(|[dx, dy]| [self.remap(dx), self.remap(dy)]),
             },
             NodeKind::Lookup { table, index } => NodeKind::Lookup { table: *table, index: self.remap(*index) },
-            NodeKind::Stub { stub, args, output } => {
-                NodeKind::Stub { stub: *stub, args: args.iter().map(|a| self.remap(*a)).collect(), output: *output }
-            }
+            NodeKind::Stub { stub, args, output, textures } => NodeKind::Stub {
+                stub: *stub,
+                args: args.iter().map(|a| self.remap(*a)).collect(),
+                output: *output,
+                textures: textures.clone(),
+            },
             other @ (NodeKind::Const(_) | NodeKind::Uniform { .. } | NodeKind::Context(_) | NodeKind::Param(_)) => {
             other.clone()
         }

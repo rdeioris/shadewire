@@ -151,7 +151,13 @@ pub fn virtual_texture_stub(asset: &str, ty: Option<&str>) -> StubDecl {
             (c.to_ascii_lowercase(), ty, Value::zero(ty))
         })
         .collect();
-    StubDecl { origin: format!("ND_{name}"), name, inputs: vec![("position".to_string(), Type::Vector3)], outputs }
+    StubDecl {
+        origin: format!("ND_{name}"),
+        name,
+        inputs: vec![("position".to_string(), Type::Vector3)],
+        outputs,
+        ..StubDecl::default()
+    }
 }
 
 /// `decl` in the dag's stubs, the one already there when equal; another of its name is an error (one asset sampled
@@ -213,7 +219,7 @@ pub fn virtual_texture(l: &mut Lowerer, f: usize, x: &Expression, out: usize) ->
     let position = sample_position(l, f, x)?;
     l.warn(f, x, format!("the runtime virtual texture {texture} is a call of the host stub {name} (0 by default)"));
     let call =
-        l.e.dag.add(IrNode { kind: NodeKind::Stub { stub, args: vec![position], output }, ty, origin: o.clone() });
+        l.e.dag.add(IrNode { kind: NodeKind::Stub { stub, args: vec![position], output, textures: Vec::new() }, ty, origin: o.clone() });
     l.cast(call, width, &o)
 }
 

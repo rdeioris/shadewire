@@ -6,7 +6,7 @@ use shadewire::{ContextRead, Error, NodeId, Space, Type, Value};
 use shadewire_nodes::Arg;
 
 use super::{Lowerer, short};
-use crate::document::Expression;
+use crate::document::{Expression, Texture};
 
 /// Unreal's centimeters per Shadewire meter, with the Y flip: a point in Shadewire's world times this is Unreal's.
 const TO_UNREAL_POINT: [f32; 3] = [100.0, -100.0, 100.0];
@@ -135,23 +135,25 @@ fn linked_texture(l: &mut Lowerer, f: usize, name: &str, depth: usize) -> Option
     }
 }
 
-/// TextureSample and TextureSampleParameter2D: one `RGBA` sample, which the outputs' masks pick from.
-pub fn sample(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeId, Error> {
-    let key = (f, x.name.clone(), usize::MAX);
-    if let Some(&id) = l.memo.get(&key) {
-        return Ok(id);
-    }
-    let o = l.origin(f, x);
-    let Some(path) = texture_path(l, f, x) else {
-        l.warn(f, x, "no texture, read as 0");
-        return Ok(l.zero(4, &o));
-    };
-    let texture = l.texture(&path).cloned();
+/// A texture as a sampler reads it: its file (the asset path when none was written, with a warning on `x`), the
+/// colorspace it decodes from, MaterialX address and filter modes, and the asset when the document has it.
+pub struct SamplerTexture {
+    pub file: String,
+    pub colorspace: Option<String>,
+    pub u_mode: &'static str,
+    pub v_mode: &'static str,
+    pub filter: &'static str,
+    pub texture: Option<Texture>,
+}
+
+/// The texture asset `path` sampled through a sampler of source `source` (`SamplerSource`).
+pub fn sampler_texture(l: &mut Lowerer, f: usize, x: &Expression, path: &str, source: &str) -> SamplerTexture {
+    let texture = l.texture(path).cloned();
     let file = match &texture {
         Some(t) if !t.file.is_empty() => t.file.clone(),
         _ => {
             l.warn(f, x, format!("texture {path} has no file, its asset path is written"));
-            path.clone()
+            path.to_string()
         }
     };
     // Unreal stores an sRGB texture in an sRGB GPU format, so sampling decodes it whatever the sampler type says: a
@@ -159,13 +161,12 @@ pub fn sample(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeId, Error
     // applies only to 8-bit sources: a float source (written as EXR) is linear, and sampling returns it as stored.
     let srgb = texture.as_ref().is_some_and(|t| t.srgb && !t.hdr_source);
     let colorspace = srgb.then(|| "srgb_texture".to_string());
-    let sampler = x.text("SamplerType").unwrap_or("SAMPLERTYPE_Color").to_string();
     let address = |mode: Option<&str>| match mode {
         Some("TA_Clamp") => "clamp",
         Some("TA_Mirror") => "mirror",
         _ => "periodic",
     };
-    let (u_mode, v_mode) = match x.text("SamplerSource").unwrap_or("SSM_FromTextureAsset") {
+    let (u_mode, v_mode) = match source {
         "SSM_Clamp_WorldGroupSettings" => ("clamp", "clamp"),
         "SSM_Wrap_WorldGroupSettings" | "SSM_TerrainWeightmapGroup" => ("periodic", "periodic"),
         _ => (
@@ -177,6 +178,29 @@ pub fn sample(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeId, Error
         Some("TF_Nearest") => "closest",
         _ => "linear",
     };
+    SamplerTexture { file, colorspace, u_mode, v_mode, filter, texture }
+}
+
+/// The texture an input of `x` is linked to, through texture objects, parameters, reroutes and function inputs
+/// (`texture_path`'s link half): `None` when what is linked is not a texture.
+pub fn linked_texture_path(l: &mut Lowerer, f: usize, from: &str) -> Option<String> {
+    linked_texture(l, f, from, 0)
+}
+
+/// TextureSample and TextureSampleParameter2D: one `RGBA` sample, which the outputs' masks pick from.
+pub fn sample(l: &mut Lowerer, f: usize, x: &Expression) -> Result<NodeId, Error> {
+    let key = (f, x.name.clone(), usize::MAX);
+    if let Some(&id) = l.memo.get(&key) {
+        return Ok(id);
+    }
+    let o = l.origin(f, x);
+    let Some(path) = texture_path(l, f, x) else {
+        l.warn(f, x, "no texture, read as 0");
+        return Ok(l.zero(4, &o));
+    };
+    let source = x.text("SamplerSource").unwrap_or("SSM_FromTextureAsset").to_string();
+    let SamplerTexture { file, colorspace, u_mode, v_mode, filter, texture } = sampler_texture(l, f, x, &path, &source);
+    let sampler = x.text("SamplerType").unwrap_or("SAMPLERTYPE_Color").to_string();
     if x.text("MipValueMode").is_some_and(|m| m != "TMVM_None") {
         l.warn(f, x, "mip value mode ignored");
     }

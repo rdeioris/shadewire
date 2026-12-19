@@ -51,7 +51,7 @@ mod tests {
         let k1 = dag.add(n(NodeKind::Const(Value::Float(2.0))));
         let k2 = dag.add(n(NodeKind::Const(Value::Float(2.0))));
         let stub =
-            |args, output, ty| Node { kind: NodeKind::Stub { stub: vt, args, output }, ty, origin: String::new() };
+            |args, output, ty| Node { kind: NodeKind::Stub { stub: vt, args, output, textures: Vec::new() }, ty, origin: String::new() };
         let color = dag.add(stub(vec![p1, k1], 0, Type::Color3));
         let rough = dag.add(stub(vec![p2, k2], 1, Type::Float));
         let again = dag.add(stub(vec![p2, k1], 1, Type::Float));
